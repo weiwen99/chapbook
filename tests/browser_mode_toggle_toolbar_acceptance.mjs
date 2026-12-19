@@ -1732,6 +1732,7 @@ await runScenario('T9 paper width and independent scrolling', async () => {
     await page.goto(BASE + '/paper/chapter.' + ext);
     await until(`!!document.querySelector('.cb-doc-page > .cb-paper')`, 'standalone ' + ext);
     await measure(1360, 210);
+    await until(`document.documentElement.scrollWidth === document.documentElement.clientWidth`, 'no page overflow ' + ext);
   }
   await page.evaluate(`localStorage.setItem('cb-paper-width', '680px')`);
   await page.goto(BASE + '/paper/chapter.md');

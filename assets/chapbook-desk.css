@@ -124,6 +124,7 @@ body:has(> .cb-desk) { margin:0; padding:0; overflow:hidden; }
   color-scheme:light;
 }
 .cb-doc-page:not(.cb-tree-mode):has(> .cb-paper) { padding:0; max-width:none; background:white; }
+.cb-doc-page:not(.cb-tree-mode):has(> .cb-paper) > .cb-reading-nav { margin-inline:0; }
 .desk-content > .cb-fragment:has(.cb-paper) { min-height:100%; }
 .cb-doc.cb-paper :is(h1,h2,h3,h4,h5,h6) { font-family:inherit; color:inherit; }
 .cb-paper :is(h1,h2,h3,h4,h5,h6) a[id] { color:inherit; scroll-margin-top:54px; }
