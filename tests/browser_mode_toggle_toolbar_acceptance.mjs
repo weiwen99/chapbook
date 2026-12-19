@@ -1675,6 +1675,8 @@ await runScenario('T9 paper width and independent scrolling', async () => {
   await measure(1360, 0);
   await page.click('.paper-toc-toggle');
   await until(`document.querySelector('#TOC a').offsetWidth > 0`, 'open document contents');
+  await page.click('.paper-toc-toggle');
+  await measure(1360, 0);
   await resize(2056);
   await measure(1360, 210);
   await resize(2057);
@@ -1713,11 +1715,33 @@ await runScenario('T9 paper width and independent scrolling', async () => {
     await until(`${area}.scrollTop > 500 && document.querySelector('.${other}').scrollTop === ${before}`, 'drag ' + pane);
     await measure(1360, 210);
   }
+  await page.evaluate(`document.querySelector('.desk-content').focus()`);
+  for (const type of ['keyDown', 'keyUp']) {
+    await page.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  }
+  await until(`document.querySelector('.desk-content :focus-visible') &&
+    getComputedStyle(document.querySelector('.desk-content + .desk-thumb')).opacity === '1'`, 'keyboard hint');
+  const media = (name, value) => page.send('Emulation.setEmulatedMedia', { features: [{ name, value }] });
+  await media('prefers-reduced-motion', 'reduce');
+  await until(`getComputedStyle(document.querySelector('.desk-thumb')).transitionDuration === '0s'`, 'reduced motion');
+  await media('forced-colors', 'active');
+  await until(`['.desk-list', '.desk-content'].every(s => getComputedStyle(document.querySelector(s)).scrollbarWidth !== 'none'
+    && !document.querySelector(s + ' + .desk-thumb').offsetWidth)`, 'system scrollbars');
+  await page.send('Emulation.setEmulatedMedia', { features: [] });
   for (const ext of ['md', 'org']) {
     await page.goto(BASE + '/paper/chapter.' + ext);
     await until(`!!document.querySelector('.cb-doc-page > .cb-paper')`, 'standalone ' + ext);
     await measure(1360, 210);
   }
+  await page.evaluate(`localStorage.setItem('cb-paper-width', '680px')`);
+  await page.goto(BASE + '/paper/chapter.md');
+  await measure(680, 210);
+  await until(`document.querySelector('.paper-options [name=width]').selectedOptions[0].text === '680px'`, 'legacy choice');
+  await resize(1000);
+  await choose('width', '540px');
+  await page.evaluate('window.scrollTo(0, 220)');
+  await measure(540, 210);
+  await until(`getComputedStyle(document.querySelector('#TOC a')).fontWeight === '600'`, 'side contents highlight');
   rec('T9 file list and reader: fade, widen and drag independently', !pageErrors.length, JSON.stringify(pageErrors));
 });
 

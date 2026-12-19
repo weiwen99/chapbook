@@ -303,7 +303,7 @@ Materialize 前端资源来自 [materializecss/materialize](https://github.com/m
    例外：Mermaid 图表只能浏览器端渲染（无纯 Rust 实现；quick-js 无 DOM 跑不了 mermaid；
    mermaid-cli 是无头浏览器外部进程，违反决策 3）。vendored IIFE 内嵌离线可用，无 JS 时
    读者看到原始源码（渐进增强），与 Markdeep 的 CDN 依赖本质不同。
-5. JS 增强的 Markdown / Org 正文默认 17px、1.9 行距、白纸宋体，正文自适应阅读区（上限 80em），余宽足够时目录居右；Aa 共用排版偏好，保留原有固定宽度选择，阅读位置和折叠按文档记忆。无脚本和其他文档仍沿用约 80% 字号与完整页 100rem 栏宽。
+5. JS 增强的 Markdown / Org 正文默认 17px、1.9 行距、白纸宋体，正文宽度默认自适应（上限 80em），Aa 可选铺满或原有固定宽度。按阅读区余宽放右侧目录，不足时折为顶部「文档目录」。排版偏好共用，阅读位置和折叠按文档记忆。无脚本和其他文档仍沿用约 80% 字号与完整页 100rem 栏宽。
 6. 代码块为方角（无圆角）；语法高亮用 GitHub prettylights（亮）/ GitHub Dark（暗）双模式色板，
    选择器基于 syntect 输出的 scope atom 类名（`pre code span.keyword` 等），代码块背景色不变。
 

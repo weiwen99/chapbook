@@ -3325,9 +3325,28 @@
   // 的已收录标题. IntersectionObserver 只在任一标题越过阅读线时唤醒重算, 重算
   // 为廉价的 rect 全量扫描. rootEl 传 null 以视口为根 (完整页), 传元素以该
   // 滚动容器为根 (pane). 返回 disposer (observer disconnect + scroll 监听移除),
-  // 调用方决定注册进哪个生命周期; 窄屏 (无 rail) / 无收录标题返回 null.
+  // 调用方决定注册进哪个生命周期。
   function installTocSpy(docEl, tocNav, rootEl) {
-    if (!window.matchMedia('(min-width: 75rem)').matches) return null;
+    if (!docEl.classList.contains('cb-paper')) {
+      return window.matchMedia('(min-width: 75rem)').matches ? trackHeadings(docEl, tocNav, rootEl) : null;
+    }
+    // Aa 或分栏可单独切换侧栏，跟随纸面布局而非视口断点。
+    let dispose;
+    function sync() {
+      if (docEl.classList.contains('paper-side')) {
+        if (!dispose) dispose = trackHeadings(docEl, tocNav, rootEl);
+      } else {
+        dispose?.();
+        dispose = null;
+      }
+    }
+    const observer = new MutationObserver(sync);
+    observer.observe(docEl, { attributes: true, attributeFilter: ['class'] });
+    sync();
+    return () => { observer.disconnect(); dispose?.(); };
+  }
+
+  function trackHeadings(docEl, tocNav, rootEl) {
     const links = Object.create(null);
     $$('a[href*="#"]', tocNav).forEach(function (a) {
       const slug = a.getAttribute('href').split('#')[1];
@@ -3412,7 +3431,7 @@
   }
 
   let paneSpyDisposer = null;
-  // 断点感知 spy 控制器: 跨 75rem 时按当前模式重装正确根的 spy; 窄屏恒无 spy.
+  // 断点感知 spy 控制器: 跨 75rem 时按当前模式重装正确根的 spy。
   function reinstallCurrentSpy() {
     if (state.view === 'tree' && pane) {
       if (paneSpyDisposer) {
@@ -4378,7 +4397,10 @@
       return;
     }
     if (surface === 'reading' && state.view === null) {
-      enhancePaper(document.body, pagePath, window, useSnapshot && snapshot.scroll);
+      if (enhancePaper(document.body, pagePath, window, useSnapshot && snapshot.scroll)) {
+        fullPageSpyDisposer?.();
+        initFullPageTocSpy();
+      }
     }
     // 4) 应用视图与控件.
     if (state.view === 'tree') {

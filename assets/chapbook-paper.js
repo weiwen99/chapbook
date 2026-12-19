@@ -154,17 +154,18 @@ function installPaper({ doc, path, scroller, scroll, readPref, writePref, action
     toggle.className = 'paper-toc-toggle';
     toggle.textContent = '文档目录';
     toggle.setAttribute('aria-expanded', 'false');
-    toggle.onclick = () => toggle.setAttribute('aria-expanded', String(toggle.ariaExpanded !== 'true'));
+    toggle.onclick = () => toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
     toc.prepend(toggle);
   }
 
   // 工具条与纸面内容盒等宽，且高度固定。正文换行不会再次触发尺寸观察。
   const width = settings.querySelector('[name=width]');
-  let lastWidth, current;
+  let lastWidth, scrollAnchor;
   function layout(anchor) {
     lastWidth = bar.getBoundingClientRect().width;
-    const limit = parseFloat(width.value) || 80 * parseFloat(getComputedStyle(doc).fontSize);
-    const side = toc && lastWidth >= limit + 240;
+    const style = getComputedStyle(doc);
+    const limit = parseFloat(width.value) || 80 * parseFloat(style.fontSize);
+    const side = toc && lastWidth >= limit + parseFloat(style.getPropertyValue('--paper-toc-space'));
     doc.classList.toggle('paper-side', Boolean(side));
     // 有目录的铺满也先停在 80em，避免目录移到右侧时正文反而缩窄。
     const fill = width.value === 'fill' && (!toc || side);
@@ -173,7 +174,7 @@ function installPaper({ doc, path, scroller, scroll, readPref, writePref, action
       const delta = anchor.node.getBoundingClientRect().top - anchor.top;
       scroller.scrollBy({ top: delta, behavior: 'instant' });
     }
-    current = readingAnchor();
+    scrollAnchor = readingAnchor();
   }
   function readingAnchor() {
     if (!(full ? scrollY : scroller.scrollTop)) return null;
@@ -189,7 +190,7 @@ function installPaper({ doc, path, scroller, scroll, readPref, writePref, action
   }
   function resize() {
     const available = bar.getBoundingClientRect().width;
-    if (available && available !== lastWidth) layout(current);
+    if (available && available !== lastWidth) layout(scrollAnchor);
   }
   layout();
   const observer = window.ResizeObserver && new ResizeObserver(resize);
@@ -200,7 +201,7 @@ function installPaper({ doc, path, scroller, scroll, readPref, writePref, action
   const y = Number.isFinite(scroll) ? scroll : Number(readPref(offsetKey));
   if (full && location.hash && !Number.isFinite(scroll)) reveal(location.hash);
   else if (y > 0) scroller.scrollTo({ top: y, behavior: 'instant' });
-  current = readingAnchor();
+  scrollAnchor = readingAnchor();
   let timer;
   function saveOffset() {
     clearTimeout(timer);
@@ -209,7 +210,7 @@ function installPaper({ doc, path, scroller, scroll, readPref, writePref, action
     }
   }
   function moved() {
-    if (bar.getBoundingClientRect().width === lastWidth) current = readingAnchor();
+    if (bar.getBoundingClientRect().width === lastWidth) scrollAnchor = readingAnchor();
     clearTimeout(timer);
     timer = setTimeout(saveOffset, 150);
   }

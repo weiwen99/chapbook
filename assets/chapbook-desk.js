@@ -631,8 +631,8 @@ function installDesk(api) {
   };
   document.body.replaceChildren(desk);
   installDeskDivider(desk, $('.desk-split'), api);
-  installScrollHint(list, 3); // 文件栏右侧留给分隔线
-  installScrollHint(content, 0);
+  installScrollThumb(list, 3); // 文件栏右侧留给分隔线
+  installScrollThumb(content, 0);
   menu(false);
   controls();
   if (state.opened) readFile(state.opened);
@@ -688,7 +688,7 @@ function installDeskDivider(desk, split, api) {
 }
 
 // 两个原生滚动区各安装一次。浮标不截获滚轮或行点击，只从滑块上开始拖动。
-function installScrollHint(pane, inset) {
+function installScrollThumb(pane, inset) {
   if (!window.ResizeObserver || !window.PointerEvent || !pane.setPointerCapture ||
       !window.CSS?.supports('scrollbar-width', 'none')) return;
   const desktop = matchMedia('(hover:hover) and (pointer:fine) and (forced-colors:none) and (prefers-contrast:no-preference)');

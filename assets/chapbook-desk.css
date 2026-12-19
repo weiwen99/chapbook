@@ -114,6 +114,7 @@ body:has(> .cb-desk) { margin:0; padding:0; overflow:hidden; }
 
 /* Aa 只影响可重排的 Markdown / Org 正文。 */
 .cb-doc.cb-paper {
+  --paper-toc-space:240px; /* 含 30px 栏间距，供纸面布局测量 */
   --song:"Songti SC",STSong,"Noto Serif CJK SC",SimSun,serif;
   --sans:system-ui,"PingFang SC",sans-serif;
   --cb-text:#172b2a; --cb-bg:var(--paper-color); --cb-border:#dce5df;
@@ -138,8 +139,8 @@ body:has(> .cb-desk) { margin:0; padding:0; overflow:hidden; }
 .cb-paper:not(.paper-side) .paper-toc-toggle[aria-expanded=false] + nav,
 .cb-paper.paper-side .paper-toc-toggle { display:none; }
 .cb-paper.paper-side .cb-doc-layout {
-  grid-template-areas:'content toc'; grid-template-columns:minmax(0,1fr) 210px;
-  max-width:calc(var(--paper-width) + 240px); gap:30px;
+  grid-template-areas:'content toc'; grid-template-columns:minmax(0,1fr) calc(var(--paper-toc-space) - 30px);
+  max-width:calc(var(--paper-width) + var(--paper-toc-space)); gap:30px;
 }
 .cb-paper.paper-side .cb-doc-toc { position:sticky; top:60px; }
 .cb-doc-page:not(.cb-tree-mode) > .cb-paper.paper-side .cb-doc-toc { top:calc(var(--cb-reading-nav-height) + 60px); }
