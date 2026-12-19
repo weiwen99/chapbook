@@ -99,7 +99,13 @@ pub const KATEX_FONTS: &[(&str, &[u8])] = &[
 pub const MERMAID_JS: &[u8] = include_bytes!("../assets/mermaid.min.js");
 
 /// 浏览器渐进增强 JS (目录页/搜索页): 编译期内嵌, 由共享页面 head 引用.
-pub const BROWSER_JS: &str = include_str!("../assets/chapbook-browser.js");
+pub const BROWSER_JS: &str = concat!(
+    "(() => { 'use strict';\n",
+    include_str!("../assets/chapbook-paper.js"),
+    include_str!("../assets/chapbook-desk.js"),
+    include_str!("../assets/chapbook-browser.js"),
+    "})();"
+);
 
 #[cfg(test)]
 mod tests {

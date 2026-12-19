@@ -4,6 +4,7 @@
 //! 内读取一次有界 central directory 快照；页字节由 zip 的随机读取 + Stored/Deflated
 //! 解压提供，并受本模块的输出/压缩输入预算约束。
 
+use crate::listing::natural_cmp;
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs::File;
@@ -630,62 +631,6 @@ fn has_image_extension(name: &[u8]) -> bool {
             super::image_extension(text.as_ref())
         }
     }
-}
-
-/// 数字感知自然升序：数字段去前导零后按长度/内容比较，不解析为整数（无溢出）.
-/// 数字段相等时继续比较后续段；完全相等由调用方用 raw name/index 决定全序.
-fn natural_cmp(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    let mut ai = 0usize;
-    let mut bi = 0usize;
-    while ai < a.len() && bi < b.len() {
-        let left = a[ai];
-        let right = b[bi];
-        if left.is_ascii_digit() && right.is_ascii_digit() {
-            let a_end = digit_run_end(a, ai);
-            let b_end = digit_run_end(b, bi);
-            let a_digits = trim_leading_zeroes(&a[ai..a_end]);
-            let b_digits = trim_leading_zeroes(&b[bi..b_end]);
-            let ordering = a_digits
-                .len()
-                .cmp(&b_digits.len())
-                .then_with(|| a_digits.cmp(b_digits));
-            if ordering != Ordering::Equal {
-                return ordering;
-            }
-            ai = a_end;
-            bi = b_end;
-        } else {
-            if left != right {
-                return left.cmp(&right);
-            }
-            ai += 1;
-            bi += 1;
-        }
-    }
-    if ai == a.len() && bi == b.len() {
-        std::cmp::Ordering::Equal
-    } else if ai == a.len() {
-        std::cmp::Ordering::Less
-    } else {
-        std::cmp::Ordering::Greater
-    }
-}
-
-fn digit_run_end(bytes: &[u8], start: usize) -> usize {
-    let mut end = start;
-    while end < bytes.len() && bytes[end].is_ascii_digit() {
-        end += 1;
-    }
-    end
-}
-
-fn trim_leading_zeroes(digits: &[u8]) -> &[u8] {
-    let start = digits
-        .iter()
-        .position(|&b| b != b'0')
-        .unwrap_or(digits.len());
-    &digits[start..]
 }
 
 fn read_exact_at(file: &mut File, offset: u64, buf: &mut [u8]) -> Result<(), Error> {

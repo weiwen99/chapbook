@@ -19,15 +19,85 @@ fn visible_name(name: &OsStr, options: ListingOptions) -> bool {
     options.show_hidden || !name.as_encoded_bytes().starts_with(b".")
 }
 
+/// 数字感知自然升序：数字段去前导零后按长度/内容比较，不解析为整数（无溢出）.
+/// 数字段相等时继续比较后续段；完全相等由调用方用 raw name/index 决定全序.
+pub(crate) fn natural_cmp(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let mut ai = 0usize;
+    let mut bi = 0usize;
+    while ai < a.len() && bi < b.len() {
+        let left = a[ai];
+        let right = b[bi];
+        if left.is_ascii_digit() && right.is_ascii_digit() {
+            let a_end = digit_run_end(a, ai);
+            let b_end = digit_run_end(b, bi);
+            let a_digits = trim_leading_zeroes(&a[ai..a_end]);
+            let b_digits = trim_leading_zeroes(&b[bi..b_end]);
+            let ordering = a_digits
+                .len()
+                .cmp(&b_digits.len())
+                .then_with(|| a_digits.cmp(b_digits));
+            if ordering != Ordering::Equal {
+                return ordering;
+            }
+            ai = a_end;
+            bi = b_end;
+        } else {
+            if left != right {
+                return left.cmp(&right);
+            }
+            ai += 1;
+            bi += 1;
+        }
+    }
+    if ai == a.len() && bi == b.len() {
+        std::cmp::Ordering::Equal
+    } else if ai == a.len() {
+        std::cmp::Ordering::Less
+    } else {
+        std::cmp::Ordering::Greater
+    }
+}
+
+fn digit_run_end(bytes: &[u8], start: usize) -> usize {
+    let mut end = start;
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    end
+}
+
+fn trim_leading_zeroes(digits: &[u8]) -> &[u8] {
+    let start = digits
+        .iter()
+        .position(|&b| b != b'0')
+        .unwrap_or(digits.len());
+    &digits[start..]
+}
+
 /// 目录优先, 主键按指定方向; 同值固定原始名称/完整相对路径升序.
 /// 比较器只借用原始字节, 不物化名称或小写扩展名.
 pub fn sort_entries(files: &mut [FileMeta], sort_by: SortBy) {
+    sort_with(files, sort_by, NameOrder::Bytes);
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum NameOrder {
+    Bytes,
+    Natural { grouped: bool },
+}
+
+fn sort_with(files: &mut [FileMeta], sort_by: SortBy, order: NameOrder) {
     files.sort_unstable_by(|a, b| {
         let grouping = b.is_directory.cmp(&a.is_directory);
-        if grouping != Ordering::Equal {
+        if grouping != Ordering::Equal && !matches!(order, NameOrder::Natural { grouped: false }) {
             return grouping;
         }
         let primary = match sort_by.column {
+            SortColumn::Name if matches!(order, NameOrder::Natural { .. }) => natural_cmp(
+                a.raw_name().as_encoded_bytes(),
+                b.raw_name().as_encoded_bytes(),
+            ),
             SortColumn::Name => a
                 .raw_name()
                 .as_encoded_bytes()
@@ -69,19 +139,23 @@ pub fn sort_entries(files: &mut [FileMeta], sort_by: SortBy) {
 
 /// 列出目录内容. 跳过隐藏或不可读条目, 不因单个坏文件让整个列表失败.
 pub fn list_dir(path: &Path, root: &Path, options: ListingOptions) -> Vec<FileMeta> {
-    let mut files: Vec<FileMeta> = match std::fs::read_dir(path) {
-        Ok(entries) => entries
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|path| {
-                visible_name(path.file_name().unwrap_or_else(|| OsStr::new("")), options)
-            })
-            .filter_map(|path| FileMeta::from(root, &path))
-            .collect(),
-        Err(_) => Vec::new(),
-    };
-    sort_entries(&mut files, options.sort_by);
-    files
+    try_list_dir(path, root, options, NameOrder::Bytes).unwrap_or_default()
+}
+
+pub(crate) fn try_list_dir(
+    path: &Path,
+    root: &Path,
+    options: ListingOptions,
+    order: NameOrder,
+) -> std::io::Result<Vec<FileMeta>> {
+    let mut files: Vec<FileMeta> = std::fs::read_dir(path)?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|path| visible_name(path.file_name().unwrap_or_else(|| OsStr::new("")), options))
+        .filter_map(|path| FileMeta::from(root, &path))
+        .collect();
+    sort_with(&mut files, options.sort_by, order);
+    Ok(files)
 }
 
 /// 搜索返回的最大结果数: 恰好 500 条不截断; 第 501 条匹配立即返回前 500 条并置 `truncated`.

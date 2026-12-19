@@ -1419,7 +1419,10 @@ pub fn inject_doc_style(html: &str) -> String {
 
 /// 美化 pandoc/Emacs 导出的文档 HTML 的自定义样式. 亮色/暗色自适应.
 /// 独立存放于 assets/chapbook-doc.css (编辑器高亮/lint 友好), 编译期内嵌进二进制.
-pub const DOC_STYLE: &str = include_str!("../assets/chapbook-doc.css");
+pub const DOC_STYLE: &str = concat!(
+    include_str!("../assets/chapbook-doc.css"),
+    include_str!("../assets/chapbook-desk.css")
+);
 
 #[cfg(test)]
 mod tests {

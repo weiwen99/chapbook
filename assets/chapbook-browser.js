@@ -209,7 +209,7 @@
   const SORT_COLUMNS = ['Name', 'Type', 'Size', 'LastModified', 'LastAccess', 'Creation'];
   const SORT_ORDERS = ['Asc', 'Desc'];
   const DEFAULT_SORT = 'Name:Asc';
-  const DEFAULT_VIEW = 'list';
+  const DEFAULT_VIEW = 'desk';
   const DEFAULT_HIDDEN = false;
 
   // sort 精确语法 `Column:Order` (大小写敏感; 非法值服务端 404, 客户端不入状态).
@@ -280,7 +280,7 @@
 
   const SNAPSHOT_VERSION = 1;
   const SNAPSHOT_SURFACES = ['directory', 'search', 'reading'];
-  const SNAPSHOT_VIEWS = ['tree', 'list', 'grid'];
+  const SNAPSHOT_VIEWS = ['tree', 'list', 'grid', 'desk'];
 
   // 快照结构校验 (DOM 无关 seam): 表面/视图/路径/查询/hash/规则/打开与选中
   // identity; 绝不含 token 或正文. 独立阅读无浏览视图 (view === null), 但树壳
@@ -306,6 +306,7 @@
     if (value.openedKind !== null && value.openedKind !== 'reading' && value.openedKind !== 'directory') return false;
     if ((value.opened === null) !== (value.openedKind === null)) return false;
     if (value.selected !== null && !isValidEncodedPath(value.selected)) return false;
+    if (value.view === 'desk' && value.surface !== 'directory') return false;
     if (value.surface === 'search') {
       if (typeof value.q !== 'string') return false;
       if (value.path !== '') return false;
@@ -344,7 +345,9 @@
   const LEGACY_MODE_KEY = 'cb-mode'; // 旧二级模式偏好: 'tree'
   const LEGACY_VIEW_KEY = 'cb-view'; // 旧列表/网格偏好: 'list' | 'grid'
 
+  const volatilePrefs = new Map();
   function readPref(key) {
+    if (volatilePrefs.has(key)) return volatilePrefs.get(key);
     try {
       return localStorage.getItem(key);
     } catch (err) {
@@ -356,7 +359,7 @@
     try {
       localStorage.setItem(key, value);
     } catch (err) {
-      /* 持久化失败忽略 */
+      volatilePrefs.set(key, value);
     }
   }
 
@@ -364,15 +367,15 @@
     try {
       localStorage.removeItem(key);
     } catch (err) {
-      /* 持久化失败忽略 */
+      volatilePrefs.set(key, value);
     }
   }
 
   // 有效视图偏好解析 (只读): 新键优先; 否则按旧键一次性映射 (旧 tree 优先,
-  // 否则 list/grid); 无偏好 → 默认列表. migrated 表示结果需要落盘到新键.
+  // 否则 list/grid); 无偏好 → 默认书桌. migrated 表示结果需要落盘到新键.
   function resolveViewPref() {
     const stored = readPref(PREF_VIEW);
-    if (stored === 'tree' || stored === 'list' || stored === 'grid') {
+    if (SNAPSHOT_VIEWS.includes(stored)) {
       return { view: stored, migrated: false };
     }
     const legacyMode = readPref(LEGACY_MODE_KEY);
@@ -380,8 +383,8 @@
     let view = DEFAULT_VIEW;
     if (legacyMode === 'tree') {
       view = 'tree';
-    } else if (legacyView === 'grid') {
-      view = 'grid';
+    } else if (legacyView === 'grid' || legacyView === 'list') {
+      view = legacyView;
     }
     return { view: view, migrated: legacyMode !== null || legacyView !== null };
   }
@@ -917,7 +920,7 @@
     return isHiddenEncodedPath(state.path) && !state.rules.hidden ? null : state.path;
   }
 
-  // 所在目录 (Q4/Q11/Q12): 按保存的浏览视图 (无偏好 → 列表) 延续当前显示规则
+  // 所在目录 (Q4/Q11/Q12): 按保存的浏览视图 (无偏好 → 书桌) 延续当前显示规则
   // 进入父目录; 只定位当前文件 (被隐藏规则过滤时不定位, 不开启隐藏项、不注入
   // 过滤例外、不打开替代条目), 不打开预览, 不改写显示偏好.
   function navigateReadingParent() {
@@ -950,6 +953,7 @@
     persistView('tree');
     pushEntry(contextUrl('reading', state.path, null, location.hash));
     ensureTreeShell(true);
+    installDeskLink();
   }
 
   // 工具区交接: 树壳使用既有浏览工具区 (克隆惰性模板), 不叠加独立阅读导航;
@@ -1372,6 +1376,7 @@
 
   /* ---------- 预览面板 (list/grid) ---------- */
 
+  let disposePanelPaper;
   let panelTarget = null; // 合法 encodedPath 或 null (fail-closed)
   let panelSource = false; // 当前面板显示 HTML 源码 (false = 原生页面)
   let panelCommittedKey = null; // 最近成功安装的内容键 (含上下文与规则)
@@ -1486,6 +1491,8 @@
   }
 
   function closePanel() {
+    disposePanelPaper?.();
+    disposePanelPaper = null;
     previewGuard.invalidate(); // 迟到的预览响应/错误不得安装状态
     const el = panel();
     if (el) el.hidden = true;
@@ -1629,6 +1636,8 @@
           (surface === 'directory' &&
             (wrapper.dataset.cbSort !== sort || wrapper.dataset.cbHidden !== hidden))
         ) throw new Error('预览响应与请求上下文不一致');
+        disposePanelPaper?.();
+        disposePanelPaper = null;
         host.replaceChildren(wrapper);
         installPanelTarget(identity);
         mirrorContentState(host, wrapper);
@@ -1642,6 +1651,7 @@
           setDownloadEnabled(surface !== 'directory');
         }
         installPanelTitleMarkup(wrapper.querySelector('.cb-frag-title'));
+        if (surface === 'reading') disposePanelPaper = enhancePaper(host, identity, host);
         renderMermaidIn(host); // 预览面板 fragment 内的 mermaid 容器
         renderJsonIn(host);
         // 只有一致且非占位内容才记为可跳过重取的成功安装.
@@ -2303,7 +2313,7 @@
           localStorage.setItem(TREE_SELECTED_KEY, path);
         }
       } catch (err) {
-        /* 持久化失败忽略 */
+        volatilePrefs.set(key, value);
       }
       replaceCurrentEntry();
     }
@@ -2547,7 +2557,7 @@
       try {
         localStorage.setItem(TREE_WIDTH_KEY, String(treePreferredWidth));
       } catch (err) {
-        /* 持久化失败忽略 */
+        volatilePrefs.set(key, value);
       }
     }
   }
@@ -2907,7 +2917,7 @@
       try {
         localStorage.setItem(TREE_COLLAPSED_KEY, preferred ? '1' : '0');
       } catch (err) {
-        /* 持久化失败忽略 */
+        volatilePrefs.set(key, value);
       }
     }
     applyTreeCollapsed();
@@ -3199,6 +3209,10 @@
     // 文档布局: wrapper 即 .cb-doc (文档片段) 时直接装; 否则查内层 .cb-doc.
     const docEl = wrapper.matches('.cb-doc') ? wrapper : wrapper.querySelector('.cb-doc');
     installDocLayout(docEl);
+    if (kind === 'reading') {
+      const cleanup = enhancePaper(wrapper, wrapperIdentity, pane);
+      if (cleanup) registerPaneDisposable(cleanup);
+    }
     if (docEl) installPaneTocSpy(docEl);
     renderMermaidIn(wrapper); // 内容区 fragment 内的 mermaid 容器
     renderJsonIn(wrapper);
@@ -3343,8 +3357,8 @@
   function installTocSpy(docEl, tocNav, rootEl) {
     if (!window.matchMedia('(min-width: 75rem)').matches) return null;
     const links = Object.create(null);
-    $$('a[href^="#"]', tocNav).forEach(function (a) {
-      const slug = a.getAttribute('href').slice(1);
+    $$('a[href*="#"]', tocNav).forEach(function (a) {
+      const slug = a.getAttribute('href').split('#')[1];
       if (slug !== '') links[slug] = a;
     });
     const targets = [];
@@ -3434,7 +3448,11 @@
         paneSpyDisposer = null;
       }
       const docEl = pane.querySelector('.cb-doc');
-      if (docEl) installPaneTocSpy(docEl);
+      if (kind === 'reading') {
+      const cleanup = enhancePaper(wrapper, wrapperIdentity, pane);
+      if (cleanup) registerPaneDisposable(cleanup);
+    }
+    if (docEl) installPaneTocSpy(docEl);
     } else if (document.body.classList.contains('cb-doc-page')) {
       if (fullPageSpyDisposer) {
         fullPageSpyDisposer();
@@ -4345,6 +4363,7 @@
       state.rules.sort = explicit.sort !== null ? explicit.sort : loadSortPref();
       state.rules.hidden = explicit.hidden !== null ? explicit.hidden : loadHiddenPref();
       state.view = surface === 'reading' ? null : loadViewPref();
+      if (surface === 'search' && state.view === 'desk') state.view = 'list';
       state.opened = null;
       state.openedKind = null;
       state.selected = null;
@@ -4376,6 +4395,23 @@
         replaceCurrentEntry(currentEntryUrlWithRules());
       }
     }
+    // 书桌与旧壳不共享事件监听器。切壳经完整页交接，历史只传身份和规则。
+    if (state.view === 'desk' && surface === 'directory') {
+      initialized = true;
+      clearNativeCapability();
+      installDesk({
+        state, readPref, writePref, persistHidden, persistSort, treeUrl, treePathFromHref,
+        isValidEncodedPath, parentEncodedPath, actionUrl, browseActionUrl, contextUrl,
+        replaceCurrentEntry, pushEntry, readSnapshot, snapshotMatchesLocation, applySnapshot,
+        handoff, persistView, readFragmentResponse, wrapperSurface, wrapperIsPlaceholder,
+        isHtmlFile, isPdfFile, renderMermaidIn, renderJsonIn, installTocSpy,
+        enhancePaper, canStartTreeResize, ownsTreeResize,
+      });
+      return;
+    }
+    if (surface === 'reading' && state.view === null) {
+      enhancePaper(document.body, pagePath, window, useSnapshot && snapshot.scroll);
+    }
     // 4) 应用视图与控件.
     if (state.view === 'tree') {
       ensureTreeShell(treeRestoreReveal());
@@ -4389,6 +4425,33 @@
     }
     initialized = true;
     installListeners();
+    installDeskLink();
+  }
+
+  function installDeskLink() {
+    const group = document.querySelector('.cb-topbar .cb-view-group');
+    if (!group || group.querySelector('.cb-desk-link')) return;
+    const button = document.createElement('button');
+    button.className = 'cb-icon-btn cb-desk-link';
+    button.textContent = '书桌';
+    button.onclick = () => {
+      const reading = state.kind === 'reading';
+      const path = reading ? parentEncodedPath(state.path) : state.path;
+      if (path === null) return;
+      persistView('desk');
+      handoff({ kind: 'directory', path, locate: reading ? state.path : state.selected,
+        opened: reading ? state.path : null, openedKind: reading ? 'reading' : null,
+        sameLocation: state.kind === 'directory' }, 'desk');
+    };
+    group.append(button);
+  }
+
+  function enhancePaper(root, path, scroller, scroll) {
+    if (!/\.(md|org)$/i.test(path)) return;
+    const doc = root.querySelector('.cb-doc');
+    if (!doc || doc.classList.contains('cb-paper')) return;
+    installDocLayout(doc);
+    return installPaper({ doc, path, scroller, scroll, readPref, writePref, actionUrl });
   }
 
   // 恢复已打开条目 (reload/popstate/BFCache): 不打开回退项; PDF 不自动新 tab.

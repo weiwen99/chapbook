@@ -579,7 +579,12 @@ async function fresh(mode) {
     origin: BASE,
     storageTypes: 'local_storage',
   });
+  // 旧视图的回归显式从列表进入；模拟用户经书桌选择，不改服务端响应。
   await page.goto(BASE + '/');
+  await waitFor(() => page.evaluate("!!document.querySelector('#desk-more')"), 'desk entry');
+  await page.click('#desk-more');
+  await page.click('[data-view="list"]');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list') && history.state?.cb.view === 'list'"), 'list handoff');
   if (mode === 'tree') {
     // 统一三态视图: 树入口是 [data-cb-view="tree"] (同位置 replace, 不整页重载).
     if (!(await page.evaluate("document.body.classList.contains('cb-tree-mode')"))) {

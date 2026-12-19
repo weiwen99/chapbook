@@ -684,8 +684,17 @@ async fn serve_tree(
             .into_response();
     };
     let root = state.root.clone();
-    match tokio::task::spawn_blocking(move || build_tree_entries(&root, &fs_path, options)).await {
-        Ok(Ok(entries)) => Json(TreeResponse { entries }).into_response(),
+    let order = if query.get("natural").is_some_and(|v| v == "1") {
+        listing::NameOrder::Natural {
+            grouped: !query.get("group").is_some_and(|v| v == "0"),
+        }
+    } else {
+        listing::NameOrder::Bytes
+    };
+    match tokio::task::spawn_blocking(move || build_tree_entries(&root, &fs_path, options, order))
+        .await
+    {
+        Ok(Ok(response)) => Json(response).into_response(),
         Ok(Err(reason)) => (
             StatusCode::NOT_FOUND,
             Json(TreeError {
@@ -715,7 +724,8 @@ fn build_tree_entries(
     root: &Path,
     fs_path: &Path,
     options: ListingOptions,
-) -> Result<Vec<TreeEntry>, TreeBuildError> {
+    order: listing::NameOrder,
+) -> Result<TreeResponse, TreeBuildError> {
     let Ok(meta) = std::fs::metadata(fs_path) else {
         return Err(TreeBuildError::NotFound);
     };
@@ -751,8 +761,10 @@ fn build_tree_entries(
         }
     }
     // 统一过滤与排序 (目录优先 + 选项), 不再有本地固定的“目录优先、名称升序”整表排序
-    let files = listing::list_dir(fs_path, root, options);
-    Ok(files
+    let natural = matches!(order, listing::NameOrder::Natural { .. });
+    let files = listing::try_list_dir(fs_path, root, options, order)
+        .map_err(|_| TreeBuildError::NotFound)?;
+    let entries = files
         .into_iter()
         .map(|f| {
             let href = f.href();
@@ -769,14 +781,28 @@ fn build_tree_entries(
             } else {
                 None
             };
+            // 数值不经 JSON number，保留亚毫秒精度。仅用于变化提示，不作为身份。
+            let revision = natural.then(|| {
+                let (sign, delta) = match f.last_modified_time.duration_since(std::time::UNIX_EPOCH)
+                {
+                    Ok(delta) => ("", delta),
+                    Err(err) => ("-", err.duration()),
+                };
+                format!("{sign}{}:{}", delta.as_nanos(), f.size)
+            });
             TreeEntry {
+                revision,
                 name: f.display_name,
                 href,
                 dir: f.is_directory,
                 expandable,
             }
         })
-        .collect())
+        .collect();
+    Ok(TreeResponse {
+        entries,
+        directory: natural.then(|| crate::meta::display_path_text(rel)),
+    })
 }
 /// 树列表构建失败: 404 理由 (类型化, 响应文案不充当控制数据).
 enum TreeBuildError {
@@ -797,6 +823,8 @@ impl TreeBuildError {
 /// 编码 (非 UTF-8 为显式 null, 键恒存在); expandable 仅目录携带.
 #[derive(serde::Serialize)]
 struct TreeEntry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
     name: String,
     href: Option<String>,
     dir: bool,
@@ -805,6 +833,8 @@ struct TreeEntry {
 }
 #[derive(serde::Serialize)]
 struct TreeResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    directory: Option<String>,
     entries: Vec<TreeEntry>,
 }
 

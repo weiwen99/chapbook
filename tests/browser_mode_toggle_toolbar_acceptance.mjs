@@ -591,7 +591,7 @@ async function runScenario(name, fn) {
   }
 }
 
-async function fresh(width = 1280, height = 800) {
+async function fresh(width = 1280, height = 800, desk = false) {
   const { targetId } = await browserCdp.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await browserCdp.send('Target.attachToTarget', {
     targetId,
@@ -618,7 +618,13 @@ async function fresh(width = 1280, height = 800) {
     origin: BASE,
     storageTypes: 'local_storage',
   });
+  // 旧视图的回归显式从列表进入；模拟用户经书桌选择，不改服务端响应。
   await page.goto(BASE + '/');
+  await waitFor(() => page.evaluate("!!document.querySelector('#desk-more')"), 'desk entry');
+  if (desk) return { page, pageErrors };
+  await page.click('#desk-more');
+  await page.click('[data-view="list"]');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list') && history.state?.cb.view === 'list'"), 'list handoff');
   return { page, pageErrors };
 }
 
@@ -750,9 +756,77 @@ async function noJsWaitLoadAfter(page, action) {
 }
 
 /* =====================================================================
- * T1 冷启动目录: 默认视图/显示规则有效; 无旧偏好时不写入任何持久偏好.
+ * T1 从书桌切到列表，沿用默认显示规则，不写排序与隐藏偏好。
  * ===================================================================== */
-await runScenario('T1 cold directory: defaults apply without storing display preferences', async () => {
+await runScenario('Desk: real refresh, modes, reader and stale content', async () => {
+  const { page, pageErrors } = await fresh(1320, 820, true);
+  const check = async (expression, name) => {
+    if (!await page.evaluate(expression)) throw new Error('Desk: ' + name);
+  };
+  const until = (expression, name) => waitFor(() => page.evaluate(expression), name);
+  const row = path => `.desk-list [data-native-path-encoded="${path}"]`;
+  await until(`!!document.querySelector('${row('a.md')}')`, 'desk ready');
+  await check(`document.querySelector('.desk-files').offsetWidth === 360 &&
+    document.querySelector('.desk-row').offsetHeight === 30 &&
+    !document.querySelector('.desk-content .cb-doc') && !localStorage.length &&
+    history.state.cb.view === 'desk' && !document.querySelector('meta[name="cb-native-open-token"]')`, 'defaults');
+  await page.click(row('a.md'));
+  await until(`document.querySelectorAll('.paper-fold').length === 2`, 'folds');
+  await page.click('h2 .paper-fold');
+  await page.click('h1 .paper-fold');
+  await page.click('h1 .paper-fold');
+  await check(`document.querySelector('h2 .paper-fold').ariaExpanded === 'false' &&
+    getComputedStyle(document.querySelector('.cb-paper')).fontSize === '17px'`, 'nested fold');
+  await page.click('.paper-bar summary');
+  await page.evaluate(`(() => {
+    const size = document.querySelector('.paper-options [name=size]');
+    size.value = '20px'; size.dispatchEvent(new Event('change'));
+    window.firstDoc = document.querySelector('.cb-paper');
+  })()`);
+  await page.click('.paper-bar summary');
+  await page.click(row('adir'));
+  await until(`!!document.querySelector('${row('adir/child.md')}')`, 'child directory');
+  await page.click('#desk-up');
+  await until(`!!document.querySelector('${row('a.md')}')`, 'parent');
+  await page.click('#desk-filter');
+  await page.send('Input.insertText', { text: 'a.md' });
+  writeFileSync(join(fixture, 'v12.txt'), 'sample');
+  writeFileSync(join(fixture, 'v2.txt'), 'sample');
+  writeFileSync(join(fixture, 'a.md'), '# B\n\npage b.\n\n## B-2\n\nmore.\n');
+  await page.click('#desk-refresh');
+  await until(`document.querySelector('#desk-new').innerText === '新增 2' &&
+    !document.querySelector('#desk-update').hidden`, 'two new and overwrite');
+  await check(`firstDoc.isConnected && firstDoc.textContent.includes('page a.') &&
+    getComputedStyle(firstDoc).fontSize === '20px' &&
+    document.querySelector('h2 .paper-fold').ariaExpanded === 'false'`, 'reading retained');
+  await page.click('#desk-new');
+  await check(`document.querySelector('.desk-target').title === 'v2.txt'`, 'natural order');
+  await page.click('#desk-next');
+  for (const mode of ['only', 'float']) {
+    await page.click('#desk-more');
+    await page.click('#desk-modes');
+    await page.click(`[data-mode="${mode}"]`);
+    await check(`document.querySelector('.desk-target').title === 'v12.txt' &&
+      localStorage.getItem('cb-new-mode') === '${mode}'`, 'retain target');
+  }
+  await check(`document.querySelectorAll('.desk-recent .desk-row').length === 2`, 'float');
+  await page.click('#desk-close-float');
+  await check(`document.querySelectorAll('.desk-list .desk-row').length === 1 &&
+    document.querySelector('#desk-filter').value === 'a.md' && firstDoc.isConnected`, 'exit');
+  await page.click('#desk-update button');
+  await until(`document.querySelector('.cb-paper')?.textContent.includes('page b.')`, 'reload');
+  await page.goto(BASE + '/');
+  await until(`!!document.querySelector('${row('a.md')}')`, 'reopen');
+  await page.click('#desk-more');
+  await check(`document.querySelector('#desk-modes span').textContent === '浮层速览' &&
+    document.querySelector('#desk-new').hidden`, 'mode without additions');
+  rec('Desk: real refresh, modes, reader and stale content', pageErrors.length === 0, JSON.stringify(pageErrors));
+  rmSync(join(fixture, 'v12.txt'));
+  rmSync(join(fixture, 'v2.txt'));
+  writeFileSync(join(fixture, 'a.md'), '# A\n\npage a.\n\n## A-2\n\nmore.\n');
+});
+
+await runScenario('T1 list chosen from desk: default sort and visibility without writing rules', async () => {
   const { page, pageErrors } = await fresh();
   const s = await uiState(page);
   const ok =
@@ -770,12 +844,12 @@ await runScenario('T1 cold directory: defaults apply without storing display pre
     s.hidden.href.includes('hidden=1') &&
     s.sortCount === 12 &&
     s.sortCurrent === 'Name:Asc' &&
-    s.viewPref === null &&
+    s.viewPref === 'list' &&
     s.sortPref === null &&
     s.hiddenPref === null &&
     pageErrors.length === 0;
   rec(
-    'T1 cold directory: defaults apply without storing display preferences',
+    'T1 list chosen from desk: default sort and visibility without writing rules',
     ok,
     JSON.stringify({ s, errors: pageErrors })
   );
@@ -1003,7 +1077,7 @@ await runScenario('T5 keyboard sort: Size:Desc updates URL/history/pref/order in
   await page.goto(BASE + '/?sort=Name:Asc&hidden=0');
   const before = await uiState(page);
   await page.click('#cb-search-q');
-  for (let i = 0; i < 5; i++) await pressKey(page, 'Tab', 'Tab', 9);
+  for (let i = 0; i < 6; i++) await pressKey(page, 'Tab', 'Tab', 9);
   await waitFor(() => page.evaluate("document.activeElement.matches('summary[data-cb-sort-summary]')"), 'sort summary keyboard focus');
   await pressKey(page, 'Enter', 'Enter', 13, '\r');
   await waitFor(() => page.evaluate("document.querySelector('details.cb-sort').open"), 'sort menu keyboard open');

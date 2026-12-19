@@ -20,6 +20,7 @@ use crate::{highlight, render};
 /// 预扫描得到的文档元信息 (TOC 与页面骨架渲染用).
 #[derive(Default)]
 struct DocMeta {
+    startup: Option<u8>,
     title: Option<String>,
     author: Option<String>,
     date: Option<String>,
@@ -48,6 +49,7 @@ pub fn render(source: &str, file_name: &str) -> (String, String) {
 
 /// 预扫描: 收集元信息 keyword 与标题列表, 生成 slug 与 TOC HTML.
 fn collect_meta(org: &Org) -> DocMeta {
+    let mut startup = None;
     let mut title = None;
     let mut author = None;
     let mut date = None;
@@ -67,6 +69,20 @@ fn collect_meta(org: &Org) -> DocMeta {
                     author = Some(kw.value.to_string());
                 } else if kw.key.eq_ignore_ascii_case("DATE") && date.is_none() {
                     date = Some(kw.value.to_string());
+                } else if kw.key.eq_ignore_ascii_case("STARTUP") {
+                    for word in kw.value.split_whitespace() {
+                        startup = match word.to_ascii_lowercase().as_str() {
+                            "overview" | "fold" | "show1level" => Some(1),
+                            "show2levels" => Some(2),
+                            "show3levels" => Some(3),
+                            "show4levels" => Some(4),
+                            "show5levels" => Some(5),
+                            "show6levels" => Some(6),
+                            "content" => Some(0),
+                            "showall" | "showeverything" | "nofold" => Some(7),
+                            _ => startup,
+                        };
+                    }
                 } else if kw.key.eq_ignore_ascii_case("OPTIONS") {
                     parse_toc_option(&kw.value, &mut toc_enabled, &mut toc_depth);
                 }
@@ -93,6 +109,7 @@ fn collect_meta(org: &Org) -> DocMeta {
     };
 
     DocMeta {
+        startup,
         title,
         author,
         date,
@@ -165,7 +182,11 @@ impl HtmlHandler<IoError> for OrgHtmlHandler {
                     write!(w, "</header>")?;
                 }
                 write!(w, "{}", self.meta.toc_html)?;
-                write!(w, "<main>")?;
+                if let Some(level) = self.meta.startup {
+                    write!(w, "<main data-cb-startup=\"{level}\">")?;
+                } else {
+                    write!(w, "<main>")?;
+                }
             }
             // 裸图片链接 → `<img>` (org-mode 行为: `[[file:img.png]]` 无描述即内嵌图片);
             // 有描述的链接保持 `<a>` (如 `[[file:x.png][说明]]`, 用户可能想引用而非展示).

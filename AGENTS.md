@@ -71,7 +71,8 @@ src/
   routes.rs    # axum 路由、ResponseMode、fragment/search/native-open 与安全响应出口
   assets.rs    # include_str! 内嵌前端资源
 assets/        # materialize.min.css / materialize.min.js（v2.3.3 社区分支）+ chapbook-theme.css（目录页主题）
-               # + chapbook-browser.js（三态浏览、共享规则/偏好、历史快照、预览面板渐进增强，无构建步骤）
+               # + chapbook-browser.js（浏览、共享规则/偏好、历史快照、预览面板渐进增强，无构建步骤）
+               # + chapbook-desk.js / .css（单层书桌）、chapbook-paper.js（共享阅读工具）
                # + chapbook-doc.css（`.cb-doc` 内容 + `.cb-doc-page` 页面双作用域）
                # + katex/（KaTeX 0.16.7 样式表 woff2 裁剪版 + 20 个 woff2 字体）
                # + mermaid.min.js（Mermaid 11.17.2 图表渲染，IIFE 单文件自包含构建；见 THIRD_PARTY_NOTICES）
@@ -91,10 +92,11 @@ tests/
 2. 静态资源挂载在 `/__/static/{css,js}/...`（目录列表页的 HTML 硬编码引用该前缀）。
 3. 条目出口统一接受 `?sort=Column:Order&hidden=0|1`；**非法值返回 404**（不是 400）。
    默认 Name:Asc、隐藏关闭；仅按条目自身原始 basename 的 `.` 前缀过滤，root 与 `../` 不过滤，
-   不限制隐藏目录/文件直链。六键双向排序始终目录优先，主键方向不反转次级名称/完整路径升序。
+   不限制隐藏目录/文件直链。除书桌显式请求的自然序外，六键双向排序始终目录优先，主键方向不反转次级名称/完整路径升序。
    Name 与次级键用原始 bytes；Type 按末尾扩展名、忽略 ASCII 大小写、无扩展名独立成组，
    目录不按后缀分类；目录大小用 metadata.len()，不递归。完整目录、树 JSON、目录 fragment、
    搜索完整页/fragment 共用 `ListingOptions` 与比较器，不能让 JS 复制元信息排序。
+   书桌用 `/__/tree?natural=1`，名称主键按数字段比较，可加 `group=0` 混排。该响应附安全目录文本与条目修改时间/大小版本，版本只供刷新提示。
 4. 目录列表页结构：面包屑是当前位置的唯一可见路径；一级标题使用 `.cb-visually-hidden` 供辅助技术读取，
    不再显示重复的 `Index of {dir}`；striped 表格的表头在 `<thead>` 中（放裸 `tr` 会被浏览器包进
    隐式 tbody 而染上条纹）、表头排序箭头（▲/▼）、非根目录含 `../` 行（`colspan="6"`，
@@ -194,13 +196,14 @@ tests/
     Linux/macOS 的 `xdg-open`/`open` 使用单 path argv、null stdio、`kill_on_drop`，由 Tokio task 异步 wait 回收；
     Windows 使用 `ShellExecuteExW` 与 UTF-16 路径，无 shell、无参数拼接，由系统管理默认应用生命周期。
     `.pdf` 文件（按 `data-kind="file"` + 编码后缀 `.pdf` 双条件判定，目录名 `folder.pdf`
-    不受影响）的预览、树导航与迷你列表点击一律 `window.open` 新 tab 交给浏览器原生查看器，
-    不 SPA、不进预览面板；服务端对 PDF 的 200/206 响应省略 sandbox 保证查看器可渲染。
-15. 树/列表/网格为同级互斥浏览视图，顶部一组 SVG 图标与 hover/focus 提示；共用隐藏开关
+    不受影响）在列表、网格的预览、树导航与迷你列表点击一律 `window.open` 新 tab 交给浏览器原生查看器，
+    不 SPA、不进预览面板；服务端对 PDF 的 200/206 响应省略 sandbox 保证查看器可渲染。书桌用原文件 URL 内嵌 PDF，另提供新标签入口。
+15. 启用 JS 的目录页默认书桌；保留已选的旧视图。书桌按目录 path 导航，打开文件只改变打开条目，目录刷新不重新加载正文；切回旧壳走完整页交接。进入书桌和树都清除 native 能力。
+    树/列表/网格为同级互斥浏览视图，顶部一组 SVG 图标与 hover/focus 提示；共用隐藏开关
     和六键排序。树节点 ⌘/Ctrl/Shift+点击与中键在新 tab 打开完整页，普通点击仍走内容区导航。
     树内容区打开 HTML 文件时显示 页面/源码 工具栏（仅 HTML；目录与非 HTML 文档隐藏）。
-    独立阅读页不是第四视图，使用独立吸顶导航，不显示浏览视图／隐藏／排序控件。
-    “所在目录”沿用保存视图（默认列表）与当前规则，仅定位可见文件，不打开预览、不改偏好。
+    独立阅读页不属于浏览视图，使用独立吸顶导航，不显示浏览视图／隐藏／排序控件。
+    “所在目录”沿用保存视图（默认书桌）与当前规则，仅定位可见文件，不打开预览、不改偏好。
     阅读页进入文件树新增一个历史项，后退恢复阅读页及原阅读位置；完整约定见
     [.scratch/reading-navigation/spec.md](.scratch/reading-navigation/spec.md)。
     冷进入显式 URL > 同源偏好 > 默认；有效历史快照在 reload/popstate/BFCache 时优先，
@@ -300,7 +303,7 @@ Materialize 前端资源来自 [materializecss/materialize](https://github.com/m
    例外：Mermaid 图表只能浏览器端渲染（无纯 Rust 实现；quick-js 无 DOM 跑不了 mermaid；
    mermaid-cli 是无头浏览器外部进程，违反决策 3）。vendored IIFE 内嵌离线可用，无 JS 时
    读者看到原始源码（渐进增强），与 Markdeep 的 CDN 依赖本质不同。
-5. 全局字号约为浏览器默认的 80%，org/md 正文栏宽 100rem（与字号等比，保持每行字数）。
+5. JS 增强的 Markdown / Org 正文默认 17px、1.9 行距、最大 680px，白纸宋体；Aa 调节排版，阅读位置和折叠按文档记忆。
 6. 代码块为方角（无圆角）；语法高亮用 GitHub prettylights（亮）/ GitHub Dark（暗）双模式色板，
    选择器基于 syntect 输出的 scope atom 类名（`pre code span.keyword` 等），代码块背景色不变。
 

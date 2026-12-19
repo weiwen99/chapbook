@@ -620,7 +620,12 @@ async function fresh(mode, opts) {
     origin: BASE,
     storageTypes: 'local_storage',
   });
+  // 旧视图的回归显式从列表进入；模拟用户经书桌选择，不改服务端响应。
   await page.goto(BASE + '/');
+  await waitFor(() => page.evaluate("!!document.querySelector('#desk-more')"), 'desk entry');
+  await page.click('#desk-more');
+  await page.click('[data-view="list"]');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list') && history.state?.cb.view === 'list'"), 'list handoff');
   if (opts && opts.patchAbort) {
     // 传输层中止伪装 no-op: 版本化判定的验收场景需要旧版本在途请求真实
     // resolve — abort 被伪装后旧响应才能释放, 守卫 (版本/身份) 才被真正检验.

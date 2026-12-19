@@ -3813,3 +3813,26 @@ async fn non_previewable_fragment_marks_placeholder_state() {
         "{body}"
     );
 }
+
+#[tokio::test]
+async fn desk_listing_opts_in_to_natural_order_grouping_and_revision() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["v12.md", "v2.md", ".hidden"] {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
+    std::fs::create_dir(dir.path().join("z")).unwrap();
+    for (query, names) in [
+        ("", ["z", "v12.md", "v2.md"]),
+        ("?natural=1", ["z", "v2.md", "v12.md"]),
+        ("?natural=1&group=0", ["v2.md", "v12.md", "z"]),
+        ("?natural=1&sort=Name:Desc", ["z", "v12.md", "v2.md"]),
+    ] {
+        let res = get(app(dir.path()), &format!("/__/tree{query}")).await;
+        let data: serde_json::Value = serde_json::from_str(&body_string(res).await).unwrap();
+        for (entry, name) in data["entries"].as_array().unwrap().iter().zip(names) {
+            assert_eq!(entry["name"], name);
+            assert_eq!(entry["revision"].is_string(), !query.is_empty());
+        }
+        assert_eq!(data["entries"].as_array().unwrap().len(), names.len());
+    }
+}
