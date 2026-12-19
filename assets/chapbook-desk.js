@@ -489,8 +489,19 @@ function installDesk(api) {
       if (!api.wrapperIsPlaceholder(wrapper)) {
         const paper = api.enhancePaper(wrapper, path, content);
         const toc = wrapper.querySelector('.cb-doc-toc nav');
-        const spy = toc && api.installTocSpy(wrapper.querySelector('.cb-doc'), toc, content);
-        dispose = () => { paper?.(); spy?.(); };
+        const media = matchMedia('(min-width: 75rem)');
+        let spy;
+        function track() {
+          spy?.();
+          spy = toc && api.installTocSpy(wrapper.querySelector('.cb-doc'), toc, content);
+        }
+        track();
+        media.addEventListener('change', track);
+        dispose = () => {
+          media.removeEventListener('change', track);
+          paper?.();
+          spy?.();
+        };
       }
       api.renderJsonIn(wrapper);
       api.renderMermaidIn(wrapper);

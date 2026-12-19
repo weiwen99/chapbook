@@ -3815,7 +3815,7 @@ async fn non_previewable_fragment_marks_placeholder_state() {
 }
 
 #[tokio::test]
-async fn desk_listing_opts_in_to_natural_order_grouping_and_revision() {
+async fn desk_listing_natural_order_grouping_and_revision() {
     let dir = tempfile::tempdir().unwrap();
     for name in ["v12.md", "v2.md", ".hidden"] {
         std::fs::write(dir.path().join(name), "x").unwrap();
@@ -3829,10 +3829,31 @@ async fn desk_listing_opts_in_to_natural_order_grouping_and_revision() {
     ] {
         let res = get(app(dir.path()), &format!("/__/tree{query}")).await;
         let data: serde_json::Value = serde_json::from_str(&body_string(res).await).unwrap();
+        assert_eq!(data.get("directory").is_some(), !query.is_empty());
         for (entry, name) in data["entries"].as_array().unwrap().iter().zip(names) {
             assert_eq!(entry["name"], name);
             assert_eq!(entry["revision"].is_string(), !query.is_empty());
+            if !query.is_empty() && name != "z" {
+                let revision = entry["revision"].as_str().unwrap();
+                assert!(revision.strip_suffix(":1").unwrap().parse::<u128>().is_ok());
+            }
         }
         assert_eq!(data["entries"].as_array().unwrap().len(), names.len());
+    }
+}
+
+#[tokio::test]
+async fn desk_listing_has_safe_directory_and_org_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("a  b")).unwrap();
+    let res = get(app(dir.path()), "/__/tree/a%20%20b?natural=1").await;
+    let data: serde_json::Value = serde_json::from_str(&body_string(res).await).unwrap();
+    assert_eq!(data["directory"], r"a\x20\x20b");
+    for (word, expected) in [("show1levels", 1), ("content", 0), ("showall", 7)] {
+        let org = format!("#+STARTUP: {word}\n* First\nText\n");
+        std::fs::write(dir.path().join("fold.org"), org).unwrap();
+        let res = get(app(dir.path()), "/fold.org?fragment=1").await;
+        let html = body_string(res).await;
+        assert!(html.contains(&format!(r#"data-cb-startup="{expected}""#)));
     }
 }

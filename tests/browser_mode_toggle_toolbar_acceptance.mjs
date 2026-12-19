@@ -618,7 +618,7 @@ async function fresh(width = 1280, height = 800, desk = false) {
     origin: BASE,
     storageTypes: 'local_storage',
   });
-  // 旧视图的回归显式从列表进入；模拟用户经书桌选择，不改服务端响应。
+  // 旧视图的回归显式从列表进入，通过书桌菜单切换。
   await page.goto(BASE + '/');
   await waitFor(() => page.evaluate("!!document.querySelector('#desk-more')"), 'desk entry');
   if (desk) return { page, pageErrors };
@@ -824,6 +824,51 @@ await runScenario('Desk: real refresh, modes, reader and stale content', async (
   rmSync(join(fixture, 'v12.txt'));
   rmSync(join(fixture, 'v2.txt'));
   writeFileSync(join(fixture, 'a.md'), '# A\n\npage a.\n\n## A-2\n\nmore.\n');
+});
+
+await runScenario('Desk: reading parent, sandboxed HTML and PDF entry', async () => {
+  writeFileSync(join(fixture, 'adir', 'notes.htm'), '<h1>notes</h1>');
+  writeFileSync(join(fixture, 'adir', 'notes.pdf'), '%PDF-1.4\n%%EOF');
+  const { page, pageErrors } = await fresh(1280, 800, true);
+  await page.goto(BASE + '/adir/reading.md');
+  await page.click('[data-cb-reading-parent]');
+  await waitFor(() => page.evaluate(`location.pathname === '/adir' &&
+    history.state?.cb.view === 'desk' && history.state.cb.opened === null &&
+    !localStorage.getItem('cb-browse-view') && !!document.querySelector('.desk-empty') &&
+    document.querySelector('.desk-target')?.title === 'reading.md'`), 'default desk locate');
+  await page.click('.desk-row[title="notes.htm"]');
+  await waitFor(() => page.evaluate(`document.querySelector('.cb-html-frame')?.sandbox.value === 'allow-scripts' &&
+    document.querySelector('#desk-open').href.endsWith('/adir/notes.htm?raw=1')`), 'sandbox and original');
+  await page.click('#desk-source');
+  await waitFor(() => page.evaluate(`document.querySelector('.desk-content pre')?.textContent.includes('<h1>notes</h1>')`), 'HTML source');
+  await page.click('.desk-row[title="notes.pdf"]');
+  const pdf = await page.evaluate(`(() => {
+    const open = document.querySelector('#desk-open');
+    return open.target === '_blank' && open.href.endsWith('/adir/notes.pdf?raw=1') &&
+      (navigator.pdfViewerEnabled ? document.querySelector('.desk-pdf')?.src === open.href :
+        document.querySelector('.desk-content').textContent.includes('不支持内嵌 PDF'));
+  })()`);
+  rec('Desk: reading parent, sandboxed HTML and PDF entry', pdf && pageErrors.length === 0, JSON.stringify(pageErrors));
+  rmSync(join(fixture, 'adir', 'notes.htm'));
+  rmSync(join(fixture, 'adir', 'notes.pdf'));
+});
+
+await runScenario('Tree: storage denied and TOC breakpoint', async () => {
+  const { page, pageErrors } = await fresh();
+  await page.evaluate(`Object.defineProperty(window, 'localStorage', {
+    get() { throw new DOMException('denied', 'SecurityError'); }
+  }); true`);
+  await enterTreeView(page);
+  await page.click('.cb-tree-node[data-native-path-encoded="a.md"] .cb-tree-row');
+  await waitFor(() => page.evaluate(`!!document.querySelector('.cb-pane .cb-paper') &&
+    history.state.cb.selected === 'a.md'`), 'tree selection without storage');
+  for (const width of [1100, 1280]) {
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, mobile: false, deviceScaleFactor: 1 });
+    await sleep(100);
+  }
+  await page.click('.cb-tree-collapse');
+  await waitFor(() => page.evaluate(`document.body.classList.contains('cb-tree-collapsed')`), 'tree collapse without storage');
+  rec('Tree: storage denied and TOC breakpoint', pageErrors.length === 0, JSON.stringify(pageErrors));
 });
 
 await runScenario('T1 list chosen from desk: default sort and visibility without writing rules', async () => {

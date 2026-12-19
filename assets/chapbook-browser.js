@@ -339,7 +339,7 @@
 
   /* ---------- 偏好读写与一次性迁移 ---------- */
 
-  const PREF_VIEW = 'cb-browse-view'; // 'tree' | 'list' | 'grid'
+  const PREF_VIEW = 'cb-browse-view'; // 'desk' | 'tree' | 'list' | 'grid'
   const PREF_SORT = 'cb-sort'; // 'Column:Order'
   const PREF_HIDDEN = 'cb-hidden'; // '1' | '0'
   const LEGACY_MODE_KEY = 'cb-mode'; // 旧二级模式偏好: 'tree'
@@ -358,6 +358,7 @@
   function writePref(key, value) {
     try {
       localStorage.setItem(key, value);
+      volatilePrefs.delete(key);
     } catch (err) {
       volatilePrefs.set(key, value);
     }
@@ -366,8 +367,9 @@
   function removePref(key) {
     try {
       localStorage.removeItem(key);
+      volatilePrefs.delete(key);
     } catch (err) {
-      volatilePrefs.set(key, value);
+      volatilePrefs.set(key, null);
     }
   }
 
@@ -389,7 +391,7 @@
     return { view: view, migrated: legacyMode !== null || legacyView !== null };
   }
 
-  // 一次性迁移旧 cb-mode / cb-view 到三态 cb-browse-view: 旧 tree 优先, 否则
+  // 一次性迁移旧 cb-mode / cb-view 到 cb-browse-view: 旧 tree 优先, 否则
   // 保留 grid/list; 写入新键后删除旧键, 不保留长期兼容别名.
   function loadViewPref() {
     const resolved = resolveViewPref();
@@ -1782,7 +1784,7 @@
 
   function loadJsonArray(key, fallback) {
     try {
-      const value = JSON.parse(localStorage.getItem(key) || 'null');
+      const value = JSON.parse(readPref(key) || 'null');
       return Array.isArray(value) ? value : fallback;
     } catch (err) {
       return fallback;
@@ -1791,7 +1793,7 @@
 
   function saveJsonArray(key, value) {
     try {
-      localStorage.setItem(key, JSON.stringify(value));
+      writePref(key, JSON.stringify(value));
     } catch (err) {
       /* 隐私模式等场景忽略持久化失败 */
     }
@@ -2306,15 +2308,8 @@
     const path = encodedPathOf(li);
     state.selected = path;
     if (!(opts && opts.silent)) {
-      try {
-        if (path === null) {
-          localStorage.removeItem(TREE_SELECTED_KEY);
-        } else {
-          localStorage.setItem(TREE_SELECTED_KEY, path);
-        }
-      } catch (err) {
-        volatilePrefs.set(key, value);
-      }
+      if (path === null) removePref(TREE_SELECTED_KEY);
+      else writePref(TREE_SELECTED_KEY, path);
       replaceCurrentEntry();
     }
   }
@@ -2343,12 +2338,7 @@
       clearTreeSelection({ silent: true });
       return;
     }
-    let saved = null;
-    try {
-      saved = localStorage.getItem(TREE_SELECTED_KEY);
-    } catch (err) {
-      return;
-    }
+    const saved = readPref(TREE_SELECTED_KEY);
     if (saved === null || !isValidEncodedPath(saved)) return;
     const persisted = findVisibleTreeNode(saved);
     if (persisted) selectTreeNode(persisted, { silent: true });
@@ -2537,12 +2527,7 @@
     return Math.max(TREE_MIN_WIDTH, Math.min(treeWidthMax(), Math.round(width)));
   }
   function loadTreePreferredWidth() {
-    let saved = 0;
-    try {
-      saved = Number(localStorage.getItem(TREE_WIDTH_KEY));
-    } catch (err) {
-      /* 持久化读取失败: 用默认值 */
-    }
+    const saved = Number(readPref(TREE_WIDTH_KEY));
     return Number.isFinite(saved) && saved > 0 ? clampTreePreferred(saved) : TREE_DEFAULT_WIDTH;
   }
   function setTreeWidth(width, persist) {
@@ -2554,11 +2539,7 @@
     }
     if (persist) {
       treePreferredWidth = clampTreePreferred(width);
-      try {
-        localStorage.setItem(TREE_WIDTH_KEY, String(treePreferredWidth));
-      } catch (err) {
-        volatilePrefs.set(key, value);
-      }
+      writePref(TREE_WIDTH_KEY, String(treePreferredWidth));
     }
   }
 
@@ -2590,12 +2571,7 @@
     if (!window.matchMedia(TREE_DRAWER_MQL).matches) {
       setTreeWidth(treePreferredWidth, false);
     }
-    treeCollapsePreferred = false;
-    try {
-      treeCollapsePreferred = localStorage.getItem(TREE_COLLAPSED_KEY) === '1';
-    } catch (err) {
-      /* 持久化读取失败: 默认展开 */
-    }
+    treeCollapsePreferred = readPref(TREE_COLLAPSED_KEY) === '1';
     installTreeCollapseMql();
     document.addEventListener('focusin', onTreeFocusIn, true);
     document.addEventListener('pointerdown', onTreePointerDown, true);
@@ -2914,11 +2890,7 @@
   function setTreeCollapsePreference(preferred, persist) {
     treeCollapsePreferred = preferred;
     if (persist) {
-      try {
-        localStorage.setItem(TREE_COLLAPSED_KEY, preferred ? '1' : '0');
-      } catch (err) {
-        volatilePrefs.set(key, value);
-      }
+      writePref(TREE_COLLAPSED_KEY, preferred ? '1' : '0');
     }
     applyTreeCollapsed();
   }
@@ -3448,11 +3420,7 @@
         paneSpyDisposer = null;
       }
       const docEl = pane.querySelector('.cb-doc');
-      if (kind === 'reading') {
-      const cleanup = enhancePaper(wrapper, wrapperIdentity, pane);
-      if (cleanup) registerPaneDisposable(cleanup);
-    }
-    if (docEl) installPaneTocSpy(docEl);
+      if (docEl) installPaneTocSpy(docEl);
     } else if (document.body.classList.contains('cb-doc-page')) {
       if (fullPageSpyDisposer) {
         fullPageSpyDisposer();

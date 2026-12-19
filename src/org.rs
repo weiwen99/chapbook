@@ -72,7 +72,7 @@ fn collect_meta(org: &Org) -> DocMeta {
                 } else if kw.key.eq_ignore_ascii_case("STARTUP") {
                     for word in kw.value.split_whitespace() {
                         startup = match word.to_ascii_lowercase().as_str() {
-                            "overview" | "fold" | "show1level" => Some(1),
+                            "overview" | "fold" | "show1level" | "show1levels" => Some(1),
                             "show2levels" => Some(2),
                             "show3levels" => Some(3),
                             "show4levels" => Some(4),

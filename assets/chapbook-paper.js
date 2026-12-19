@@ -120,9 +120,9 @@ function installPaper({ doc, path, scroller, scroll, readPref, writePref, action
   }
 
   function reveal(hash) {
-    let id;
-    try { id = decodeURIComponent(hash.slice(1)); } catch (_) { return; }
-    const target = Array.from(doc.querySelectorAll('[id]')).find(node => node.id === id);
+    const id = hash.slice(1);
+    const target = Array.from(doc.querySelectorAll('[id]')).find(node =>
+      node.id === id || encodeURIComponent(node.id) === id);
     if (!target) return;
     doc.classList.remove('paper-outline');
     sections.forEach(s => { if (s.body.contains(target)) s.fold(false); });

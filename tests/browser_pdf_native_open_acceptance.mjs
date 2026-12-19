@@ -579,7 +579,7 @@ async function fresh(mode) {
     origin: BASE,
     storageTypes: 'local_storage',
   });
-  // 旧视图的回归显式从列表进入；模拟用户经书桌选择，不改服务端响应。
+  // 旧视图的回归显式从列表进入，通过书桌菜单切换。
   await page.goto(BASE + '/');
   await waitFor(() => page.evaluate("!!document.querySelector('#desk-more')"), 'desk entry');
   await page.click('#desk-more');

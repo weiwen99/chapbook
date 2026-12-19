@@ -762,8 +762,12 @@ fn build_tree_entries(
     }
     // 统一过滤与排序 (目录优先 + 选项), 不再有本地固定的“目录优先、名称升序”整表排序
     let natural = matches!(order, listing::NameOrder::Natural { .. });
-    let files = listing::try_list_dir(fs_path, root, options, order)
-        .map_err(|_| TreeBuildError::NotFound)?;
+    let files = if natural {
+        listing::try_list_dir(fs_path, root, options, order)
+            .map_err(|_| TreeBuildError::NotFound)?
+    } else {
+        listing::list_dir(fs_path, root, options)
+    };
     let entries = files
         .into_iter()
         .map(|f| {
