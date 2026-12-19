@@ -26,7 +26,8 @@ function installPaper({ doc, path, scroller, scroll, readPref, writePref, action
     ['font', '字体', { song: '全宋体', sans: '黑体', mixed: '黑标题 · 宋正文' }, 'song'],
     ['size', '字号', ['15px', '16px', '17px', '18px', '20px', '22px', '24px'], '17px'],
     ['line', '行距', ['1.5', '1.7', '1.9', '2.1', '2.3'], '1.9'],
-    ['width', '栏宽', ['540px', '600px', '680px', '760px', '880px'], '680px'],
+    ['width', '正文宽度', { auto: '自适应', fill: '铺满', '540px': '540px', '600px': '600px',
+      '680px': '680px', '760px': '760px', '880px': '880px' }, 'auto'],
     ['color', '纸色', { '#FFFFFF': '纯白', '#FCFAF5': '暖白', '#F6EED9': '浅米黄' }, '#FFFFFF'],
   ];
   for (const [field, name, values, fallback] of fields) {
@@ -43,10 +44,15 @@ function installPaper({ doc, path, scroller, scroll, readPref, writePref, action
     if (!select.value) select.value = fallback;
     function paint() {
       if (field === 'font') doc.dataset.font = select.value;
-      else doc.style.setProperty('--paper-' + field, select.value);
+      else if (field !== 'width') doc.style.setProperty('--paper-' + field, select.value);
     }
     paint();
-    select.onchange = () => { paint(); writePref(pref, select.value); };
+    select.onchange = () => {
+      const anchor = readingAnchor();
+      paint();
+      layout(anchor);
+      writePref(pref, select.value);
+    };
   }
   bar.onkeydown = event => {
     if (event.key === 'Escape') {
@@ -142,10 +148,59 @@ function installPaper({ doc, path, scroller, scroll, readPref, writePref, action
       reveal(hash);
     });
   }
+  const toc = doc.querySelector('.cb-doc-toc');
+  if (toc) {
+    const toggle = document.createElement('button');
+    toggle.className = 'paper-toc-toggle';
+    toggle.textContent = '文档目录';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.onclick = () => toggle.setAttribute('aria-expanded', String(toggle.ariaExpanded !== 'true'));
+    toc.prepend(toggle);
+  }
+
+  // 工具条与纸面内容盒等宽，且高度固定。正文换行不会再次触发尺寸观察。
+  const width = settings.querySelector('[name=width]');
+  let lastWidth, current;
+  function layout(anchor) {
+    lastWidth = bar.getBoundingClientRect().width;
+    const limit = parseFloat(width.value) || 80 * parseFloat(getComputedStyle(doc).fontSize);
+    const side = toc && lastWidth >= limit + 240;
+    doc.classList.toggle('paper-side', Boolean(side));
+    // 有目录的铺满也先停在 80em，避免目录移到右侧时正文反而缩窄。
+    const fill = width.value === 'fill' && (!toc || side);
+    doc.style.setProperty('--paper-width', fill ? '100%' : limit + 'px');
+    if (anchor?.node.getClientRects().length) {
+      const delta = anchor.node.getBoundingClientRect().top - anchor.top;
+      scroller.scrollBy({ top: delta, behavior: 'instant' });
+    }
+    current = readingAnchor();
+  }
+  function readingAnchor() {
+    if (!(full ? scrollY : scroller.scrollTop)) return null;
+    const box = body.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = bar.getBoundingClientRect().bottom + (full ? innerHeight : scroller.clientHeight) / 3;
+    // 只命中视野内的块，不逐段扫描长文。段间空白取下一行。
+    for (const line of [y, y + 24, y - 24]) {
+      const node = document.elementFromPoint(x, line)?.closest('p,pre,li,tr,h1,h2,h3,h4,h5,h6');
+      if (node && body.contains(node)) return { node, top: node.getBoundingClientRect().top };
+    }
+    return null;
+  }
+  function resize() {
+    const available = bar.getBoundingClientRect().width;
+    if (available && available !== lastWidth) layout(current);
+  }
+  layout();
+  const observer = window.ResizeObserver && new ResizeObserver(resize);
+  if (observer) observer.observe(bar);
+  else window.addEventListener('resize', resize);
+
   const offsetKey = 'cb-offset:' + path;
   const y = Number.isFinite(scroll) ? scroll : Number(readPref(offsetKey));
   if (full && location.hash && !Number.isFinite(scroll)) reveal(location.hash);
   else if (y > 0) scroller.scrollTo({ top: y, behavior: 'instant' });
+  current = readingAnchor();
   let timer;
   function saveOffset() {
     clearTimeout(timer);
@@ -154,6 +209,7 @@ function installPaper({ doc, path, scroller, scroll, readPref, writePref, action
     }
   }
   function moved() {
+    if (bar.getBoundingClientRect().width === lastWidth) current = readingAnchor();
     clearTimeout(timer);
     timer = setTimeout(saveOffset, 150);
   }
@@ -165,6 +221,8 @@ function installPaper({ doc, path, scroller, scroll, readPref, writePref, action
   scroller.addEventListener('scroll', moved, { passive: true });
   return () => {
     saveOffset();
+    observer?.disconnect();
+    if (!observer) window.removeEventListener('resize', resize);
     scroller.removeEventListener('scroll', moved);
   };
 }

@@ -24,6 +24,8 @@
 //   T7 搜索页: 树视图右侧安全搜索片段; 换视图/补能力保留 q/sort/hidden 与历史
 //   T8 无 JS: 隐藏/排序链接与真实表单提交跨导航保留必要字段
 //
+//   T9 4K 书桌与独立阅读页: Markdown/Org 正文、排版、目录、滚动与拖动
+//
 // 本脚本显式禁用 BackForwardCache (--disable-features) 以隔离确定性场景;
 // 允许 BFCache 的 persisted pageshow 生命周期在 native-open 验收脚本中验证.
 
@@ -1607,6 +1609,116 @@ await runScenario('T8 no-JS: hidden/sort links and real form submission preserve
     ok,
     JSON.stringify({ fieldsOk, hiddenNavOk, sortOk, searchFieldsOk, researchOk, entryOk, parentOk, locationOk, errors: pageErrors })
   );
+});
+
+// 4K / 150%：量渲染后的段落（Org 另有内层 main），而不是纸面容器或 CSS 变量。
+await runScenario('T9 paper width and independent scrolling', async () => {
+  const dir = join(fixture, 'paper');
+  mkdirSync(dir);
+  for (const ext of ['md', 'org']) {
+    const heading = ext === 'md' ? '# Chapter' : '* Chapter';
+    const text = Array.from({ length: 120 }, (_, i) => i + ' ' + '一段足够换行的文字。'.repeat(25)).join('\n\n');
+    writeFileSync(join(dir, `chapter.${ext}`), `${heading}\n\n${text}`);
+    writeFileSync(join(dir, `plain.${ext}`), text);
+  }
+  for (let i = 1; i <= 100; i++) writeFileSync(join(dir, `z${i}.txt`), '');
+  const { page, pageErrors } = await fresh(2560, 1440, true);
+  const resize = width => page.send('Emulation.setDeviceMetricsOverride', {
+    width, height: 1440, deviceScaleFactor: 1.5, mobile: false,
+  });
+  const until = (expr, label) => waitFor(() => page.evaluate(expr), label);
+  const measure = async (px, toc) => {
+    await until(`document.querySelector('.cb-paper p')?.getBoundingClientRect().width === ${px} &&
+      (document.querySelector('#TOC')?.offsetWidth || 0) === ${toc}`, `${px}px paragraph, ${toc}px contents`);
+  };
+  async function open(name) {
+    const row = `.desk-row[title="${name}"]`;
+    await until(`!!document.querySelector('${row}')`, name);
+    await page.evaluate(`window.previous = document.querySelector('.cb-paper'); true`);
+    await page.click(row);
+    await until(`!window.previous?.isConnected && !!document.querySelector('.cb-paper p')`, 'new paper');
+  }
+  async function choose(field, value) {
+    await page.click('.paper-bar summary');
+    await page.evaluate(`(() => {
+      const sel = document.querySelector('.paper-options [name=${field}]');
+      if (!sel.offsetHeight || !sel.offsetWidth) throw new Error('Aa field not visible');
+      sel.value = '${value}';
+      sel.dispatchEvent(new Event('change'));
+    })()`);
+    await page.click('.paper-bar summary');
+  }
+  await resize(2560);
+  await page.goto(BASE + '/paper/');
+  await open('chapter.md');
+  await until(`devicePixelRatio === 1.5 && document.querySelector('.desk-files').offsetWidth === 360 &&
+    !localStorage.getItem('cb-paper-width') &&
+    document.querySelector('.paper-options [name=width]').selectedOptions[0].text === '自适应'`, 'defaults');
+  await measure(1360, 210);
+  await choose('size', '20px');
+  await measure(1600, 210);
+  await choose('size', '17px');
+  await open('chapter.org');
+  await measure(1360, 210);
+  await choose('width', 'fill');
+  await measure(1864, 210);
+  for (const ext of ['md', 'org']) {
+    await open('plain.' + ext);
+    await measure(2104, 0);
+    await choose('width', 'auto');
+    await measure(1360, 0);
+    await choose('width', 'fill');
+  }
+  await open('chapter.md');
+  await measure(1864, 210);
+  await resize(2055);
+  await measure(1360, 0);
+  await page.click('.paper-toc-toggle');
+  await until(`document.querySelector('#TOC a').offsetWidth > 0`, 'open document contents');
+  await resize(2056);
+  await measure(1360, 210);
+  await resize(2057);
+  await measure(1361, 210);
+  await resize(2560);
+  await measure(1864, 210);
+  await page.evaluate(`window.mark = document.querySelectorAll('.cb-paper p')[60]; mark.scrollIntoView({block:'center'})`);
+  await choose('width', '680px');
+  await measure(680, 210);
+  await until(`mark.getBoundingClientRect().top > 100 && mark.getBoundingClientRect().top < innerHeight`, 'same paragraph');
+  await open('chapter.org');
+  await measure(680, 210);
+  await choose('width', 'auto');
+  await measure(1360, 210);
+  rec('T9 4K paper: Markdown/Org, Aa, contents and reading position', !pageErrors.length, JSON.stringify(pageErrors));
+
+  const mouse = (type, x, y, buttons = 0) => page.send('Input.dispatchMouseEvent', {
+    type, x, y, buttons, button: 'left', clickCount: 1,
+  });
+  for (const [pane, other, x] of [['desk-list', 'desk-content', 346], ['desk-content', 'desk-list', 2550]]) {
+    const area = `document.querySelector('.${pane}')`;
+    const thumb = `document.querySelector('.${pane} + .desk-thumb')`;
+    const idle = `getComputedStyle(${thumb}).opacity === '0'`;
+    const before = await page.evaluate(`document.querySelector('.${other}').scrollTop`);
+    await until(idle, 'idle ' + pane);
+    await page.evaluate(`${area}.scrollTop = 200`);
+    await until(`getComputedStyle(${thumb}).opacity === '1' && ${thumb}.offsetWidth === 5`, 'moving ' + pane);
+    await until(idle, 'faded ' + pane);
+    const y = await page.evaluate(`${thumb}.getBoundingClientRect().top + 12`);
+    await mouse('mouseMoved', x, y);
+    await until(`getComputedStyle(${thumb}).opacity === '1' && ${thumb}.offsetWidth === 8`, 'edge ' + pane);
+    await mouse('mousePressed', x, y, 1);
+    await mouse('mouseMoved', x, y + 300, 1);
+    await mouse('mouseReleased', x, y + 300);
+    await mouse('mouseMoved', 600, 600);
+    await until(`${area}.scrollTop > 500 && document.querySelector('.${other}').scrollTop === ${before}`, 'drag ' + pane);
+    await measure(1360, 210);
+  }
+  for (const ext of ['md', 'org']) {
+    await page.goto(BASE + '/paper/chapter.' + ext);
+    await until(`!!document.querySelector('.cb-doc-page > .cb-paper')`, 'standalone ' + ext);
+    await measure(1360, 210);
+  }
+  rec('T9 file list and reader: fade, widen and drag independently', !pageErrors.length, JSON.stringify(pageErrors));
 });
 
 /* ---------- 收尾: 确定性清理 + 汇总 ---------- */

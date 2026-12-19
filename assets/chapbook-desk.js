@@ -631,6 +631,8 @@ function installDesk(api) {
   };
   document.body.replaceChildren(desk);
   installDeskDivider(desk, $('.desk-split'), api);
+  installScrollHint(list, 3); // 文件栏右侧留给分隔线
+  installScrollHint(content, 0);
   menu(false);
   controls();
   if (state.opened) readFile(state.opened);
@@ -683,4 +685,95 @@ function installDeskDivider(desk, split, api) {
   };
   window.addEventListener('resize', () => apply(width, false));
   apply(width, false);
+}
+
+// 两个原生滚动区各安装一次。浮标不截获滚轮或行点击，只从滑块上开始拖动。
+function installScrollHint(pane, inset) {
+  if (!window.ResizeObserver || !window.PointerEvent || !pane.setPointerCapture ||
+      !window.CSS?.supports('scrollbar-width', 'none')) return;
+  const desktop = matchMedia('(hover:hover) and (pointer:fine) and (forced-colors:none) and (prefers-contrast:no-preference)');
+  const touch = matchMedia('(any-pointer:coarse)');
+  if (!desktop.addEventListener) return;
+  const thumb = document.createElement('div');
+  thumb.className = 'desk-thumb';
+  thumb.setAttribute('aria-hidden', 'true');
+  thumb.style.right = inset + 4 + 'px';
+  pane.after(thumb);
+  let drag, timer, travel, range;
+
+  function stop() {
+    if (drag && pane.hasPointerCapture(drag.id)) pane.releasePointerCapture(drag.id);
+    drag = null;
+    thumb.classList.remove('hot');
+  }
+  function place() {
+    thumb.style.top = pane.offsetTop + 4 + travel * pane.scrollTop / range + 'px';
+  }
+  function measure() {
+    const height = pane.clientHeight;
+    const enabled = desktop.matches && !touch.matches && height > 40;
+    pane.classList.toggle('desk-overlay', enabled);
+    range = pane.scrollHeight - height;
+    thumb.hidden = !enabled || range <= 0;
+    if (thumb.hidden) {
+      stop();
+      clearTimeout(timer);
+      thumb.classList.remove('moving');
+      return;
+    }
+    const length = Math.max(32, (height - 8) * height / pane.scrollHeight);
+    travel = height - 8 - length;
+    thumb.style.height = length + 'px';
+    place();
+  }
+  // 文件切换时只观察新的 fragment；列表行等高，增删和行高变化都要重算。
+  const observer = new ResizeObserver(measure);
+  function watch() {
+    stop();
+    observer.disconnect();
+    observer.observe(pane);
+    if (pane.firstElementChild) observer.observe(pane.firstElementChild);
+    measure();
+  }
+  new MutationObserver(watch).observe(pane, { childList: true });
+  desktop.addEventListener('change', measure);
+  touch.addEventListener('change', measure);
+  watch();
+  pane.addEventListener('scroll', () => {
+    if (thumb.hidden) return;
+    place();
+    thumb.classList.add('moving');
+    clearTimeout(timer);
+    timer = setTimeout(() => thumb.classList.remove('moving'), 900);
+  }, { passive: true });
+
+  function near(event) {
+    if (thumb.hidden || event.pointerType !== 'mouse') return false;
+    const distance = pane.getBoundingClientRect().right - inset - event.clientX;
+    return distance >= 0 && distance < 16;
+  }
+  pane.addEventListener('pointermove', event => {
+    if (!drag) thumb.classList.toggle('hot', near(event));
+    else if (event.pointerId === drag.id) {
+      pane.scrollTop = drag.top + (event.clientY - drag.y) * range / travel;
+    }
+  });
+  pane.addEventListener('pointerleave', () => { if (!drag) thumb.classList.remove('hot'); });
+  pane.addEventListener('pointerdown', event => {
+    if (drag || event.button || !near(event)) return;
+    const rect = thumb.getBoundingClientRect();
+    if (event.clientY < rect.top || event.clientY > rect.bottom) return;
+    event.preventDefault();
+    pane.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, y: event.clientY, top: pane.scrollTop };
+    thumb.classList.add('hot');
+  }, true);
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    pane.addEventListener(type, event => {
+      if (drag?.id !== event.pointerId) return;
+      stop();
+      if (type === 'pointerup' && near(event)) thumb.classList.add('hot');
+    });
+  }
+  window.addEventListener('blur', stop);
 }
