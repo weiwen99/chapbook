@@ -123,8 +123,8 @@ body:has(> .cb-desk) { margin:0; padding:0; overflow:hidden; }
   color:#172b2a; min-height:100%; padding:0 clamp(14px,4vw,48px) 72px; overflow-wrap:anywhere;
   color-scheme:light;
 }
-.cb-doc-page:not(.cb-tree-mode):has(> .cb-paper) { padding:0; max-width:none; background:white; }
-.cb-doc-page:not(.cb-tree-mode):has(> .cb-paper) > .cb-reading-nav { margin-inline:0; }
+.cb-doc-page:has(> .cb-paper) { padding:0; max-width:none; background:white; }
+.cb-doc-page:has(> .cb-paper) > .cb-reading-nav { margin-inline:0; }
 .desk-content > .cb-fragment:has(.cb-paper) { min-height:100%; }
 .cb-doc.cb-paper :is(h1,h2,h3,h4,h5,h6) { font-family:inherit; color:inherit; }
 .cb-paper :is(h1,h2,h3,h4,h5,h6) a[id] { color:inherit; scroll-margin-top:54px; }
@@ -144,7 +144,7 @@ body:has(> .cb-desk) { margin:0; padding:0; overflow:hidden; }
   max-width:calc(var(--paper-width) + var(--paper-toc-space)); gap:30px;
 }
 .cb-paper.paper-side .cb-doc-toc { position:sticky; top:60px; }
-.cb-doc-page:not(.cb-tree-mode) > .cb-paper.paper-side .cb-doc-toc { top:calc(var(--cb-reading-nav-height) + 60px); }
+.cb-doc-page > .cb-paper.paper-side .cb-doc-toc { top:calc(var(--cb-reading-nav-height) + 60px); }
 .cb-paper.paper-side .cb-doc-toc nav { max-height:calc(100vh - 160px); }
 .cb-paper :is(pre,table,.katex-display) { scrollbar-width:thin; scrollbar-color:#718d83 transparent; }
 .cb-paper .paper-fold { width:1.15em; min-height:1em; padding:0; font-size:.78em; margin-right:.2em; vertical-align:middle; }
@@ -154,7 +154,7 @@ body:has(> .cb-desk) { margin:0; padding:0; overflow:hidden; }
   display:flex; justify-content:flex-end; align-items:center; gap:8px;
   font:14px/1.4 var(--sans); color:#235d4e;
 }
-.cb-doc-page:not(.cb-tree-mode) > .cb-paper .paper-bar { top:var(--cb-reading-nav-height); }
+.cb-doc-page > .cb-paper .paper-bar { top:var(--cb-reading-nav-height); }
 .cb-paper .paper-bar details { position:relative; padding:0; margin:0; border:none; }
 .cb-paper .paper-bar summary { list-style:none; font:bold 18px Georgia,serif; }
 .paper-options { top:100%; left:auto; right:0; box-sizing:border-box; width:min(246px,85vw); padding:12px; max-height:65vh; }

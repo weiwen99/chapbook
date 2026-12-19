@@ -1,7 +1,4 @@
-// PDF native-open 验收 — 确定性 CDP 浏览器验收: .pdf 文件的预览/树导航/迷你
-// 列表点击一律 window.open 新 tab (浏览器原生查看器), 不 SPA/不进预览面板;
-// 目录名 `folder.pdf` 不受影响; 服务端对 PDF 200 响应省略 sandbox 并强制
-// nosniff, download 仍 sandbox + attachment。
+// PDF：书桌内嵌；列表和网格使用浏览器原生新标签。目录只按条目类型判断。
 //
 // 手动调用 (非 cargo test), 自包含: 仅 Node 内置模块 + 系统 Chrome 的 CDP
 // WebSocket (无任何 npm 包); 自建临时 fixture, 自行启动 target/release/chapbook
@@ -14,28 +11,11 @@
 // Chrome 定位: $CHROME_BIN 优先, 其次 ms-playwright / Chrome-for-Testing 已知
 // 路径 (macOS 与 Linux) 与系统常见位置.
 //
-// 场景:
-//   1  目录模式行 ◈ 预览 PDF: spy 收到完整 Full URL, 面板不打开, URL 不变
-//   2  树模式点击 PDF 节点: spy 收到 URL, pane 保持先前内容, URL 不变
-//   3  树模式点击 folder.pdf 目录: 正常展开, spy 零调用
-//   4  树模式面板迷你列表点击 PDF 文件: spy 收到 URL, 无 SPA 导航;
-//      迷你列表点击 folder.pdf 目录: SPA 下钻, spy 零调用
-//   5  目录模式 ◈ 预览 folder.pdf 目录: 面板显示目录 fragment, spy 零调用
-//   6  目录模式选中 PDF 行按 p: spy 收到 URL, 面板不打开
-//   7  服务端头: /doc.pdf 200 无 CSP + nosniff + application/pdf;
-//      ?download=1 sandbox + attachment
-//   8  搜索完整页 (list): token meta + leaf.pdf 行 native/preview 控制; 同位置
-//      切 grid (replace, 不 reload, URL/history 不变, 网格 section/条目可见);
-//      切回 list 点 PDF 预览控制 -> spy 收到编码 URL (网格项无 per-item 控制)
-//   9  搜索树视图 -> list/grid 整页交接: q/sort/hidden 原样保持, history 项数
-//      不变, token 与 leaf.pdf 行 native 控制恢复; 内容区搜索片段无 native/token
-//  10  目录树视图下钻 /adir 后 -> list: URL 保持 /adir (+sort/hidden), 不新增
-//      历史项, 整页 token + adir/child.md 行 native 控制
 //  11  BFCache: 离开 /a.md 后 history.back() 触发 persisted pageshow, 快照幂等
 //      重放 (DOM/history.state.cb 不变), 零 /__/tree|fragment|Document 重取;
 //      离开期间改动的偏好不覆盖恢复快照
 //  12  跨 tab 偏好隔离: 另一 tab 改 view/sort/hidden 后, 本 tab reload 仍按自身
-//      快照恢复 (tree + hidden=1, 隐藏条目可见) 且不覆盖共享偏好
+//      快照恢复 (desk + hidden=1, 隐藏条目可见) 且不覆盖共享偏好
 // 全部场景零页面错误.
 
 import { spawn } from 'node:child_process';
@@ -300,9 +280,12 @@ function makeFixture() {
   writeFileSync(join(root, 'folder.pdf', 'note.md'), '# Note\n\nnote page.\n');
   mkdirSync(join(root, '.hidden.pdf'));
   writeFileSync(join(root, '.hidden.pdf', 'inside.md'), '# Inside\n\nhidden directory page.\n');
-  // 树内下钻 / BFCache 场景的嵌套目录.
+  // 书桌下钻 / BFCache 场景的嵌套目录.
   mkdirSync(join(root, 'adir'));
   writeFileSync(join(root, 'adir', 'child.md'), '# Child\n\nchild page.\n');
+  writeFileSync(join(root, 'adir', 'inner.pdf'), '%PDF-1.4');
+  mkdirSync(join(root, 'adir', 'folder.pdf'));
+  writeFileSync(join(root, 'adir', 'folder.pdf', 'note.md'), '# Note');
   return root;
 }
 
@@ -541,7 +524,6 @@ const READ_STATE_SOURCE =
 let activePage = null;
 
 // 每个 target 的 CDP 初始化 (fresh 与跨 tab 场景共用): 域启用 + spy 注入 +
-// 固定宽屏视口 (默认 headless 窗口可能 <64rem 触发窄屏抽屉, 树 off-canvas).
 async function createTarget() {
   const { targetId } = await browserCdp.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await browserCdp.send('Target.attachToTarget', {
@@ -582,22 +564,10 @@ async function fresh(mode) {
   // 旧视图的回归显式从列表进入，通过书桌菜单切换。
   await page.goto(BASE + '/');
   await waitFor(() => page.evaluate("!!document.querySelector('#desk-more')"), 'desk entry');
+  if (mode === 'desk') return { page, pageErrors };
   await page.click('#desk-more');
   await page.click('[data-view="list"]');
   await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list') && history.state?.cb.view === 'list'"), 'list handoff');
-  if (mode === 'tree') {
-    // 统一三态视图: 树入口是 [data-cb-view="tree"] (同位置 replace, 不整页重载).
-    if (!(await page.evaluate("document.body.classList.contains('cb-tree-mode')"))) {
-      await page.click('[data-cb-view="tree"]');
-    }
-    await waitFor(
-      () => page.evaluate("!!document.querySelector('ul#cb-tree-root > li.cb-tree-node')"),
-      'root attached',
-      10000
-    );
-    await waitFor(() => page.evaluate("!!document.querySelector('.cb-pane')"), 'pane ready', 10000);
-    await sleep(400); // 根 JSON settle
-  }
   return { page, pageErrors };
 }
 
@@ -719,109 +689,41 @@ await runScenario('1 dir-mode row preview of PDF -> window.open full URL, panel 
   );
 });
 
-/* =====================================================================
- * 2. 树模式点击 PDF 节点: spy 收到 URL, pane 保持先前内容 (a.md), URL 不变,
- *    零页面错误.
- * ===================================================================== */
-await runScenario('2 tree-mode click PDF node -> window.open, pane keeps previous content', async () => {
-  const { page, pageErrors } = await fresh('tree');
-  // 先 SPA 导航到 a.md, 作为 pane 的"先前内容"
-  await page.click('[data-native-path-encoded="a.md"] .cb-tree-row');
-  await waitFor(() => page.evaluate("location.pathname === '/a.md'"), 'commit a.md', 10000);
-  await sleep(300);
-  await page.click('[data-native-path-encoded="doc.pdf"] .cb-tree-row');
-  await sleep(400);
-  const spy = await spyState(page);
-  const path = await page.evaluate('location.pathname');
-  const paneText = await page.evaluate(
-    "(() => { const d = document.querySelector('.cb-pane .cb-doc'); return d ? d.textContent : null; })()"
-  );
-  const ok =
-    spy.n === 1 &&
-    isNativeFileOpen(spy.calls[0], 'doc.pdf') &&
-    path === '/a.md' &&
-    typeof paneText === 'string' && paneText.includes('page a') &&
-    pageErrors.length === 0;
-  rec(
-    '2 tree-mode click PDF node -> window.open, pane keeps previous content',
-    ok,
-    ' spy=' + JSON.stringify(spy.calls) + ' path=' + path + ' paneHasA=' + (paneText || '').includes('page a') +
-      ' errors=' + JSON.stringify(pageErrors)
-  );
+
+await runScenario('2 desk embeds PDF bytes, full URL available; no native capability', async () => {
+  const { page, pageErrors } = await fresh('desk');
+  await waitFor(() => page.evaluate(`!!document.querySelector('.desk-row[title="doc.pdf"]')`), 'PDF row');
+  await page.click('.desk-row[title="doc.pdf"]');
+  const inline = await page.evaluate(`(() => {
+    const link = document.querySelector('#desk-open');
+    return link.target === '_blank' && link.href === location.origin + '/doc.pdf?raw=1' &&
+      (navigator.pdfViewerEnabled ? document.querySelector('.desk-pdf')?.src === link.href :
+        document.querySelector('.desk-content').textContent.includes('不支持内嵌 PDF')) &&
+      !document.querySelector('meta[name="cb-native-open-token"],[data-cb-action="native"]') &&
+      !/token/i.test(JSON.stringify(history.state));
+  })()`);
+  rec('2 desk PDF', inline && !(await spyState(page)).n && !pageErrors.length, pageErrors);
 });
 
-/* =====================================================================
- * 3. 树模式点击 folder.pdf 目录: 正常展开 (aria-expanded true + 子项可见),
- *    spy 零调用, 零页面错误.
- * ===================================================================== */
-await runScenario('3 tree-mode click folder.pdf dir -> toggles normally, zero spy calls', async () => {
-  const { page, pageErrors } = await fresh('tree');
-  const before = await page.evaluate(
-    "(() => { const li = document.querySelector('[data-native-path-encoded=\"folder.pdf\"]'); return li ? li.getAttribute('aria-expanded') : null; })()"
-  );
-  await page.click('[data-native-path-encoded="folder.pdf"] .cb-tree-row');
-  await waitFor(
-    () =>
-      page.evaluate(
-        "!!document.querySelector('[data-native-path-encoded=\"folder.pdf\"] ul.cb-tree-children li')"
-      ),
-    'folder.pdf expanded',
-    10000
-  );
-  await sleep(300);
-  const after = await page.evaluate(
-    "(() => { const li = document.querySelector('[data-native-path-encoded=\"folder.pdf\"]'); const ul = li ? li.querySelector(':scope > ul.cb-tree-children') : null; return { expanded: li ? li.getAttribute('aria-expanded') : null, kids: ul ? ul.querySelectorAll(':scope > li').length : -1 }; })()"
-  );
-  const spy = await spyState(page);
-  const ok =
-    before === 'false' &&
-    after.expanded === 'true' &&
-    after.kids === 1 &&
-    spy.n === 0 &&
-    pageErrors.length === 0;
-  rec(
-    '3 tree-mode click folder.pdf dir -> toggles normally, zero spy calls',
-    ok,
-    ' before=' + before + ' after=' + JSON.stringify(after) + ' spyN=' + spy.n +
-      ' errors=' + JSON.stringify(pageErrors)
-  );
+await runScenario('3 desk folder.pdf navigates, never embeds a directory', async () => {
+  const { page, pageErrors } = await fresh('desk');
+  await waitFor(() => page.evaluate(`!!document.querySelector('.desk-row[title="folder.pdf"]')`), 'folder');
+  await page.click('.desk-row[title="folder.pdf"]');
+  await waitFor(() => page.evaluate(`location.pathname === '/folder.pdf' && !!document.querySelector('.desk-row[title="note.md"]')`), 'folder content');
+  rec('3 folder.pdf directory', await page.evaluate(`!document.querySelector('iframe') && history.state.cb.opened === null`) &&
+    !(await spyState(page)).n && !pageErrors.length, pageErrors);
 });
 
-/* =====================================================================
- * 4. 树模式面板迷你列表: 点击 PDF 文件 -> spy, 无 SPA 导航 (URL 不变);
- *    点击 folder.pdf 目录 -> SPA 下钻 (URL 变为 /folder.pdf), spy 零调用.
- * ===================================================================== */
-await runScenario('4 pane mini-list: PDF file -> window.open; folder.pdf dir -> SPA, zero spy', async () => {
-  const { page, pageErrors } = await fresh('tree');
-  await waitFor(
-    () => page.evaluate("!!document.querySelector('.cb-pane .cb-dir-mini a[data-native-path-encoded=\"doc.pdf\"]')"),
-    'pane mini list ready',
-    10000
-  );
-  await page.click('.cb-pane .cb-dir-mini a[data-native-path-encoded="doc.pdf"]');
-  await sleep(400);
+await runScenario('4 preview mini-list: PDF opens new tab; directory stays in panel', async () => {
+  const { page, pageErrors } = await fresh('dir');
+  await page.click('.cb-row[data-native-path-encoded="adir"] [data-cb-action="preview"]');
+  const mini = path => `.cb-dir-mini [data-native-path-encoded="adir/${path}"]`;
+  await waitFor(() => page.evaluate(`!!document.querySelector('${mini('inner.pdf')}')`), 'PDF in mini list');
+  await page.click(mini('inner.pdf'));
+  await page.click(mini('folder.pdf'));
+  await waitFor(() => page.evaluate(`!!document.querySelector('${mini('folder.pdf/note.md')}')`), 'subdir in panel');
   const spy = await spyState(page);
-  const pathAfterPdf = await page.evaluate('location.pathname');
-  const okPdf =
-    spy.n === 1 &&
-    isNativeFileOpen(spy.calls[0], 'doc.pdf') &&
-    pathAfterPdf === '/';
-
-  // 目录: SPA 下钻, spy 零调用
-  await page.click('.cb-pane .cb-dir-mini a[data-native-path-encoded="folder.pdf"]');
-  await waitFor(() => page.evaluate("location.pathname === '/folder.pdf'"), 'mini dir SPA nav', 10000);
-  await sleep(300);
-  const spy2 = await spyState(page);
-  const ok =
-    okPdf &&
-    spy2.n === 1 &&
-    pageErrors.length === 0;
-  rec(
-    '4 pane mini-list: PDF file -> window.open; folder.pdf dir -> SPA, zero spy',
-    ok,
-    ' pdfSpy=' + JSON.stringify(spy.calls) + ' pathAfterPdf=' + pathAfterPdf +
-      ' spyAfterDir=' + spy2.n + ' errors=' + JSON.stringify(pageErrors)
-  );
+  rec('4 mini-list PDF', spy.n === 1 && isNativeFileOpen(spy.calls[0], 'adir/inner.pdf') && !pageErrors.length, pageErrors);
 });
 
 /* =====================================================================
@@ -994,7 +896,7 @@ await runScenario('8 search full page: token + row native control, grid switch s
     list.rowVisible &&
     list.gridHidden === true &&
     list.views.list.pressed === 'true' &&
-    list.views.tree.disabled !== 'true' &&
+    !list.views.tree &&
     list.views.grid.disabled !== 'true' &&
     grid.gridHidden === false &&
     grid.listHidden === true &&
@@ -1021,162 +923,39 @@ await runScenario('8 search full page: token + row native control, grid switch s
   );
 });
 
-/* =====================================================================
- * 9 搜索树视图 -> list/grid 整页交接: [data-cb-view="tree"] 同位置 replace
- *   (pane 出现 .cb-search-fragment, 片段内无 native/token, 不 reload); 切
- *   list -> 整页交接保持 q/sort/hidden 与 history 项数, token + leaf.pdf 行
- *   native 控制恢复; 再进 tree 后切 grid 同样成立.
- * ===================================================================== */
-await runScenario('9 search tree view: pane fragment token-free, list/grid handoff keeps q/sort/hidden and history', async () => {
+
+await runScenario('9 legacy search: full page regains capability, fragment and snapshot remain token-free', async () => {
   const { page, pageErrors } = await fresh('dir');
-  await gotoAndWait(page, BASE + '/__/search?q=leaf&sort=Name:Asc&hidden=0');
-  const before = await page.evaluate(
-    "({ search: location.search, len: history.length, token: !!document.querySelector('meta[name=\"cb-native-open-token\"]'), rows: document.querySelectorAll('tr.cb-row[data-browser-entry]').length })"
-  );
-  await page.evaluate("window.__s9 = 'list'");
-  await page.click('[data-cb-view="tree"]');
-  await waitFor(
-    () => page.evaluate("!!document.querySelector('.cb-pane .cb-search-fragment')"),
-    'search fragment in pane',
-    10000
-  );
-  await sleep(250);
-  const tree = await page.evaluate(`(() => {
-    const f = document.querySelector('.cb-pane .cb-search-fragment');
-    return {
-      treeMode: document.body.classList.contains('cb-tree-mode'),
-      marker: window.__s9 || null,
-      search: location.search,
-      len: history.length,
-      query: f.getAttribute('data-cb-query'),
-      surface: f.getAttribute('data-cb-surface'),
-      nativeInPane: f.querySelectorAll('[data-cb-action="native"]').length,
-      tokenInPane: !!f.querySelector('meta[name="cb-native-open-token"]'),
-      tokenInDocument: !!document.querySelector('meta[name="cb-native-open-token"]'),
-      treePressed: (document.querySelector('[data-cb-view="tree"]') || {}).getAttribute('aria-pressed'),
-    };
-  })()`);
+  await gotoAndWait(page, BASE + '/__/search?q=leaf&sort=Size:Desc&hidden=1');
+  await page.evaluate(`history.replaceState({cb:{...history.state.cb,view:'tree',token:'invalid'}},'')`);
+  const before = await page.evaluate('({href:location.href,len:history.length})');
   const loaded = waitForLoad(page);
-  await page.click('[data-cb-view="list"]');
+  await page.send('Page.reload');
   await loaded;
-  await sleep(300);
-  const listAfter = await page.evaluate(`(() => {
-    const row = document.querySelector('tr.cb-row[data-native-path-encoded="leaf.pdf"]');
-    return {
-      marker: window.__s9 || null,
-      path: location.pathname,
-      search: location.search,
-      len: history.length,
-      token: !!document.querySelector('meta[name="cb-native-open-token"]'),
-      native: !!(row && row.querySelector('[data-cb-action="native"]')),
-      rows: document.querySelectorAll('tr.cb-row[data-browser-entry]').length,
-      rowVisible: row ? row.getClientRects().length > 0 : false,
-      listPressed: (document.querySelector('[data-cb-view="list"]') || {}).getAttribute('aria-pressed'),
-    };
+  const safe = await page.evaluate(`(async () => {
+    const frag = await (await fetch(location.href + '&fragment=1')).text();
+    return !/cb-native-open-token|data-cb-action="native"/.test(frag) && frag.includes('leaf.pdf') &&
+      !!document.querySelector('meta[name="cb-native-open-token"]') &&
+      !!document.querySelector('tr[data-native-path-encoded="leaf.pdf"] [data-cb-action="native"]') &&
+      !/token/i.test(JSON.stringify(history.state)) && history.state.cb.view === 'list' &&
+      history.length === ${before.len} && location.href === ${JSON.stringify(before.href)};
   })()`);
-  // 再次进入 tree, 然后切 grid: 同样 replace+reload, 查询与历史项数不变.
-  await page.evaluate("window.__s9b = 'list'");
-  await page.click('[data-cb-view="tree"]');
-  await waitFor(
-    () => page.evaluate("!!document.querySelector('.cb-pane .cb-search-fragment')"),
-    'search fragment in pane (2nd)',
-    10000
-  );
-  await sleep(250);
-  const treeAgain = await page.evaluate(
-    "({ marker: window.__s9b || null, search: location.search, len: history.length })"
-  );
-  const loaded2 = waitForLoad(page);
-  await page.click('[data-cb-view="grid"]');
-  await loaded2;
-  await sleep(300);
-  const gridAfter = await page.evaluate(`(() => {
-    const g = document.getElementById('cb-view-grid');
-    const item = document.querySelector('#cb-view-grid div.cb-grid-item[data-native-path-encoded="leaf.pdf"]');
-    const rect = item ? item.getBoundingClientRect() : null;
-    return {
-      marker: window.__s9b || null,
-      path: location.pathname,
-      search: location.search,
-      len: history.length,
-      token: !!document.querySelector('meta[name="cb-native-open-token"]'),
-      gridHidden: g ? g.hidden : null,
-      itemVisible: !!(rect && rect.width > 0 && rect.height > 0),
-      gridPressed: (document.querySelector('[data-cb-view="grid"]') || {}).getAttribute('aria-pressed'),
-    };
-  })()`);
-  const keepQuery = (search) => {
-    const p = new URLSearchParams(search);
-    return p.get('q') === 'leaf' && p.get('sort') === 'Name:Asc' && p.get('hidden') === '0';
-  };
-  const ok =
-    keepQuery(before.search) &&
-    before.token &&
-    before.rows >= 1 &&
-    tree.treeMode &&
-    tree.marker === 'list' &&
-    tree.search === before.search &&
-    tree.len === before.len &&
-    tree.query === 'leaf' &&
-    tree.surface === 'search' &&
-    tree.nativeInPane === 0 &&
-    tree.tokenInPane === false &&
-    tree.treePressed === 'true' &&
-    listAfter.marker === null &&
-    listAfter.path === '/__/search' &&
-    keepQuery(listAfter.search) &&
-    listAfter.len === before.len &&
-    listAfter.token &&
-    listAfter.native &&
-    listAfter.rows >= 1 &&
-    listAfter.rowVisible &&
-    listAfter.listPressed === 'true' &&
-    treeAgain.marker === 'list' &&
-    keepQuery(treeAgain.search) &&
-    treeAgain.len === listAfter.len &&
-    gridAfter.marker === null &&
-    gridAfter.path === '/__/search' &&
-    keepQuery(gridAfter.search) &&
-    gridAfter.len === treeAgain.len &&
-    gridAfter.token &&
-    gridAfter.gridHidden === false &&
-    gridAfter.itemVisible &&
-    gridAfter.gridPressed === 'true' &&
-    pageErrors.length === 0;
-  rec(
-    '9 search tree view: pane fragment token-free, list/grid handoff keeps q/sort/hidden and history',
-    ok,
-    ' before=' + JSON.stringify(before) + ' tree=' + JSON.stringify(tree) + ' list=' + JSON.stringify(listAfter) +
-      ' treeAgain=' + JSON.stringify(treeAgain) + ' grid=' + JSON.stringify(gridAfter) +
-      ' errors=' + JSON.stringify(pageErrors)
-  );
+  rec('9 trusted search', safe && !pageErrors.length, pageErrors);
 });
 
-/* =====================================================================
- * 10 目录树视图下钻 /adir 后 -> list 恢复: URL 保持 /adir (+sort/hidden),
- *    history 项数不变 (replace+reload, 不新增项), 整页 token +
- *    adir/child.md 行 native 控制, 列表视图激活.
- * ===================================================================== */
-await runScenario('10 directory tree->list at /adir: URL/history unchanged, full page token + native restored', async () => {
-  const { page, pageErrors } = await fresh('tree');
-  await waitFor(
-    () => page.evaluate("!!document.querySelector('.cb-pane .cb-dir-mini a[data-native-path-encoded=\"adir\"]')"),
-    'pane mini list ready',
-    10000
-  );
-  await page.click('.cb-pane .cb-dir-mini a[data-native-path-encoded="adir"]');
-  await waitFor(() => page.evaluate("location.pathname === '/adir'"), 'pane nav to /adir', 10000);
-  await waitFor(
-    () => page.evaluate("!!document.querySelector('.cb-pane .cb-dir-mini a[data-native-path-encoded=\"adir/child.md\"]')"),
-    'adir fragment in pane',
-    10000
-  );
+await runScenario('10 directory desk->list at /adir: URL/history unchanged, full page token + native restored', async () => {
+  const { page, pageErrors } = await fresh('desk');
+  await waitFor(() => page.evaluate(`!!document.querySelector('.desk-row[title="adir"]')`), 'adir row');
+  await page.click('.desk-row[title="adir"]');
+  await waitFor(() => page.evaluate(`!!document.querySelector('.desk-row[title="child.md"]') &&
+    !document.querySelector('meta[name="cb-native-open-token"],[data-cb-action="native"]')`), 'nested desk');
+  await page.click('#desk-more');
   const before = await page.evaluate(
     "({ path: location.pathname, search: location.search, len: history.length })"
   );
-  await page.evaluate("window.__s10 = 'tree'");
+  await page.evaluate("window.__s10 = 'desk'");
   const loaded = waitForLoad(page);
-  await page.click('[data-cb-view="list"]');
+  await page.click('[data-view="list"]');
   await loaded;
   await sleep(300);
   const after = await page.evaluate(`(() => {
@@ -1211,7 +990,7 @@ await runScenario('10 directory tree->list at /adir: URL/history unchanged, full
     after.listPressed === 'true' &&
     pageErrors.length === 0;
   rec(
-    '10 directory tree->list at /adir: URL/history unchanged, full page token + native restored',
+    '10 directory desk->list at /adir: URL/history unchanged, full page token + native restored',
     ok,
     ' before=' + JSON.stringify(before) + ' after=' + JSON.stringify(after) +
       ' errors=' + JSON.stringify(pageErrors)
@@ -1292,182 +1071,32 @@ await runScenario('11 BFCache: back to /a.md restores reading snapshot with zero
   );
 });
 
-/* =====================================================================
- * 12 跨 tab 偏好隔离: tab A 进入 tree 并打开 hidden 规则 (隐藏条目可见);
- *    tab B (同浏览器, 独立 target) 改为 grid / Size:Desc / hidden=0 并写入
- *    共享偏好; 回到 A reload: A 必须按自身 managed 快照恢复 (tree + hidden=1,
- *    隐藏条目仍可见, URL/history.state.cb 不变), 且不覆盖共享偏好.
- * ===================================================================== */
-await runScenario('12 prefs isolation: tab A reload restores own tree+hidden snapshot despite other tab prefs', async () => {
-  const tabA = await fresh('tree');
-  const a = tabA.page;
-  await a.click('[data-cb-hidden-toggle]');
-  await waitFor(
-    () => a.evaluate("(() => { const t = document.querySelector('[data-cb-hidden-toggle]'); return !!t && t.getAttribute('aria-pressed') === 'true'; })()"),
-    'A hidden toggle on',
-    10000
-  );
-  await waitFor(
-    () => a.evaluate("!!document.querySelector('.cb-pane .cb-dir-mini a[data-native-path-encoded=\".hidden.txt\"]')"),
-    'A pane shows hidden entry',
-    10000
-  );
-  const aBefore = await a.evaluate(`(() => {
-    const t = document.querySelector('[data-cb-hidden-toggle]');
-    return {
-      href: location.href,
-      search: location.search,
-      len: history.length,
-      treeMode: document.body.classList.contains('cb-tree-mode'),
-      treePressed: (document.querySelector('[data-cb-view="tree"]') || {}).getAttribute('aria-pressed'),
-      toggle: t ? t.getAttribute('aria-pressed') : null,
-      bodyHidden: document.body.dataset.cbHidden || null,
-      cb: history.state && history.state.cb ? JSON.stringify(history.state.cb) : null,
-      prefs: {
-        view: localStorage.getItem('cb-browse-view'),
-        sort: localStorage.getItem('cb-sort'),
-        hidden: localStorage.getItem('cb-hidden'),
-      },
-    };
+
+await runScenario('12 cross-tab preference isolation on legacy history restore', async () => {
+  const { page, pageErrors } = await fresh('desk');
+  await page.click('#desk-more');
+  await page.click('#desk-hidden');
+  const visible = `!!document.querySelector('.desk-row[title=".hidden.txt"]')`;
+  await waitFor(() => page.evaluate(visible), 'show hidden');
+  const before = await page.evaluate(`(() => {
+    history.replaceState({cb:{...history.state.cb,view:'tree'}}, '');
+    return { href: location.href, len: history.length };
   })()`);
-  const tabB = await createTarget();
+  const other = await createTarget();
   try {
-    const b = tabB.page;
-    await gotoAndWait(b, BASE + '/');
-    // B 先继承 A 已保存的共享偏好 (tree + hidden=1). 控件变化里只有 tree -> grid
-    // 是交接 reload, 排序/隐藏都是同位置就地刷新: 等待可观察终态而非 load 事件.
-    await b.click('[data-cb-view="grid"]');
-    await waitFor(
-      () =>
-        b.evaluate(
-          "!document.body.classList.contains('cb-tree-mode') && document.body.dataset.cbSurface === 'directory' &&" +
-            " (document.querySelector('[data-cb-view=\"grid\"]') || {}).getAttribute('aria-pressed') === 'true' &&" +
-            " (() => { const g = document.getElementById('cb-view-grid'); return !!g && !g.hidden; })()"
-        ),
-      'B grid view active',
-      15000
-    );
-    await sleep(250);
-    await b.click('summary[data-cb-sort-summary]');
-    await b.click('[data-cb-sort="Size:Desc"]');
-    await waitFor(
-      () =>
-        b.evaluate(
-          "document.body.dataset.cbSort === 'Size:Desc' && !document.querySelector('[data-cb-listing-status]') &&" +
-            " (() => { const g = document.getElementById('cb-view-grid'); return !!g && !g.hidden; })()"
-        ),
-      'B sort Size:Desc applied in grid',
-      15000
-    );
-    await sleep(250);
-    await b.click('[data-cb-hidden-toggle]');
-    await waitFor(
-      () =>
-        b.evaluate(
-          "document.body.dataset.cbHidden === '0' && !document.querySelector('[data-cb-listing-status]') &&" +
-            " (() => { const t = document.querySelector('[data-cb-hidden-toggle]'); return !!t && t.getAttribute('aria-pressed') === 'false'; })()"
-        ),
-      'B hidden=0 applied',
-      15000
-    );
-    await sleep(250);
-    const bAfter = await b.evaluate(`(() => {
-      const t = document.querySelector('[data-cb-hidden-toggle]');
-      return {
-        sort: document.body.dataset.cbSort || null,
-        bodyHidden: document.body.dataset.cbHidden || null,
-        gridPressed: (document.querySelector('[data-cb-view="grid"]') || {}).getAttribute('aria-pressed'),
-        toggle: t ? t.getAttribute('aria-pressed') : null,
-        prefs: {
-          view: localStorage.getItem('cb-browse-view'),
-          sort: localStorage.getItem('cb-sort'),
-          hidden: localStorage.getItem('cb-hidden'),
-        },
-      };
-    })()`);
-    // 共享 localStorage 现已是 B 的偏好; A 的 reload 必须按自身快照恢复.
-    const shared = await a.evaluate(
-      "({ view: localStorage.getItem('cb-browse-view'), sort: localStorage.getItem('cb-sort'), hidden: localStorage.getItem('cb-hidden') })"
-    );
-    const aLoaded = waitForLoad(a);
-    await a.send('Page.reload', {});
-    await aLoaded;
-    await waitFor(
-      () => a.evaluate("!!document.querySelector('ul#cb-tree-root > li.cb-tree-node')"),
-      'A tree root after reload',
-      10000
-    );
-    await waitFor(
-      () => a.evaluate("!!document.querySelector('.cb-pane .cb-dir-mini a[data-native-path-encoded=\".hidden.txt\"]')"),
-      'A pane hidden entry after reload',
-      10000
-    );
-    await sleep(200);
-    const aAfter = await a.evaluate(`(() => {
-      const t = document.querySelector('[data-cb-hidden-toggle]');
-      return {
-        href: location.href,
-        search: location.search,
-        len: history.length,
-        treeMode: document.body.classList.contains('cb-tree-mode'),
-        treePressed: (document.querySelector('[data-cb-view="tree"]') || {}).getAttribute('aria-pressed'),
-        toggle: t ? t.getAttribute('aria-pressed') : null,
-        bodyHidden: document.body.dataset.cbHidden || null,
-        cb: history.state && history.state.cb ? JSON.stringify(history.state.cb) : null,
-        prefs: {
-          view: localStorage.getItem('cb-browse-view'),
-          sort: localStorage.getItem('cb-sort'),
-          hidden: localStorage.getItem('cb-hidden'),
-        },
-      };
-    })()`);
-    const aBeforeParams = new URLSearchParams(aBefore.search);
-    const aAfterParams = new URLSearchParams(aAfter.search);
-    const ok =
-      aBefore.treeMode &&
-      aBefore.treePressed === 'true' &&
-      aBefore.toggle === 'true' &&
-      aBeforeParams.get('hidden') === '1' &&
-      aBefore.prefs.view === 'tree' &&
-      aBefore.prefs.hidden === '1' &&
-      bAfter.sort === 'Size:Desc' &&
-      bAfter.bodyHidden === '0' &&
-      bAfter.gridPressed === 'true' &&
-      bAfter.toggle === 'false' &&
-      bAfter.prefs.view === 'grid' &&
-      bAfter.prefs.sort === 'Size:Desc' &&
-      bAfter.prefs.hidden === '0' &&
-      shared.view === 'grid' &&
-      shared.sort === 'Size:Desc' &&
-      shared.hidden === '0' &&
-      aAfter.treeMode &&
-      aAfter.treePressed === 'true' &&
-      aAfter.toggle === 'true' &&
-      aAfter.bodyHidden === '1' &&
-      aAfterParams.get('sort') === 'Name:Asc' &&
-      aAfterParams.get('hidden') === '1' &&
-      aAfter.href === aBefore.href &&
-      aAfter.len === aBefore.len &&
-      aAfter.cb === aBefore.cb &&
-      aAfter.prefs.view === 'grid' &&
-      aAfter.prefs.sort === 'Size:Desc' &&
-      aAfter.prefs.hidden === '0' &&
-      tabA.pageErrors.length === 0 &&
-      tabB.pageErrors.length === 0;
-    rec(
-      '12 prefs isolation: tab A reload restores own tree+hidden snapshot despite other tab prefs',
-      ok,
-      ' aBefore=' + JSON.stringify(aBefore) + ' bAfter=' + JSON.stringify(bAfter) +
-        ' shared=' + JSON.stringify(shared) + ' aAfter=' + JSON.stringify(aAfter) +
-        ' errors=' + JSON.stringify(tabA.pageErrors.concat(tabB.pageErrors))
-    );
-  } finally {
-    try {
-      await tabB.page.close();
-    } catch {
-      /* 目标已销毁 */
-    }
-  }
+    await other.page.goto(BASE + '/');
+    await other.page.evaluate(`localStorage.setItem('cb-hidden','0'); localStorage.setItem('cb-sort','Size:Desc');
+      localStorage.setItem('cb-browse-view','grid')`);
+    const loaded = waitForLoad(page);
+    await page.send('Page.reload');
+    await loaded;
+    await waitFor(() => page.evaluate(visible), 'hidden after restore');
+    const ok = await page.evaluate(`history.state.cb.view === 'desk' && history.state.cb.hidden === 1 &&
+      location.href === ${JSON.stringify(before.href)} && history.length === ${before.len} &&
+      localStorage.getItem('cb-hidden') === '0' && localStorage.getItem('cb-sort') === 'Size:Desc' &&
+      localStorage.getItem('cb-browse-view') === 'grid'`);
+    rec('12 tab A history, tab B preferences', ok && !pageErrors.length && !other.pageErrors.length, pageErrors);
+  } finally { await other.page.close(); }
 });
 
 await runScenario('13 hidden PDF-suffixed directory: preview survives hiding and reload without native PDF open', async () => {

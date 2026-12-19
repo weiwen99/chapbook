@@ -1,5 +1,5 @@
 /* 共享阅读增强，保留服务端的标题锚点、TOC、代码和公式节点。 */
-function installPaper({ doc, path, scroller, scroll, readPref, writePref, actionUrl }) {
+function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, actionUrl }) {
   const full = scroller === window;
   const key = 'cb-reading:' + path;
   const body = doc.querySelector('.cb-doc-content') || doc;
@@ -199,7 +199,8 @@ function installPaper({ doc, path, scroller, scroll, readPref, writePref, action
 
   const offsetKey = 'cb-offset:' + path;
   const y = Number.isFinite(scroll) ? scroll : Number(readPref(offsetKey));
-  if (full && location.hash && !Number.isFinite(scroll)) reveal(location.hash);
+  const anchor = full ? location.hash : hash;
+  if (anchor && !Number.isFinite(scroll)) reveal(anchor);
   else if (y > 0) scroller.scrollTo({ top: y, behavior: 'instant' });
   scrollAnchor = readingAnchor();
   let timer;

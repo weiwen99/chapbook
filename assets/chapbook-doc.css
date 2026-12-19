@@ -254,16 +254,15 @@ html:has(> body.cb-doc-page > .cb-reading-nav) {
     max-height: calc(100vh - 2rem);
     overflow-y: auto;
   }
-  /* 阅读页: TOC sticky 于阅读导航之下 (树 pane 内的 TOC 仍 top: 0 — 树模式下
-   * pane 自身滚动, 顶栏不属于 pane). 变量回退值在 :root, 客户端按实际高度覆盖 */
-  body.cb-doc-page:has(> .cb-reading-nav):not(.cb-tree-mode) .cb-doc-toc {
+  /* 阅读页的目录固定在导航下方。 */
+  body.cb-doc-page:has(> .cb-reading-nav) .cb-doc-toc {
     top: calc(var(--cb-reading-nav-height) + 1rem);
     max-height: calc(100vh - var(--cb-reading-nav-height) - 2rem);
   }
 }
 
 /* ---------- 统一顶部工具区 (目录/搜索完整页; 阅读页经惰性 template 克隆) ----------
- * 唯一 toolbar: 左搜索表单, 右树/列表/网格图标组 + 隐藏项开关 + 排序入口.
+ * 唯一 toolbar: 左搜索表单, 右列表/网格图标组 + 隐藏项开关 + 排序入口.
  * 样式只放本文件: 浏览器页 link 本文件, 阅读页随 DOC_STYLE 内嵌 — 不复制第二套
  * 图标组/提示样式 (独立阅读页的导航见下方"独立阅读页导航"节: 控件集与语义不同).
  * 图标是自包含 SVG (无外部字体/CDN), 颜色继承主题变量与 currentColor;
@@ -330,7 +329,7 @@ html:has(> body.cb-doc-page > .cb-reading-nav) {
   color: var(--cb-accent);
   text-decoration: none;
 }
-/* 选中态 (视图/隐藏项当前生效) 与禁用态 (无 JS 不可用的树/网格) */
+/* 选中态 (视图/隐藏项当前生效) 与禁用态 (无 JS 不可用的网格) */
 .cb-icon-btn[aria-pressed="true"] {
   background-color: var(--cb-hover);
   border-color: var(--cb-accent);
@@ -460,7 +459,7 @@ html:has(> body.cb-doc-page > .cb-reading-nav) {
 .cb-reading-more[open] > summary[data-cb-tip]::after {
   display: none;
 }
-/* 键盘焦点: 与树壳控件同一高对比 outline 体系 (输入框用 :focus, 输入即焦点) */
+/* 键盘焦点: 高对比 outline 体系 (输入框用 :focus, 输入即焦点) */
 .cb-topbar .cb-icon-btn:focus-visible,
 .cb-topbar .cb-sort > summary:focus-visible,
 .cb-topbar .cb-sort-menu a:focus-visible,
@@ -490,9 +489,8 @@ html:has(> body.cb-doc-page > .cb-reading-nav) {
 }
 
 /* ---------- 独立阅读页导航 (阅读表面专用, Q1–Q13) ----------
- * 阅读页不再复用浏览工具区 (浏览控件只作为惰性 template 存在, 客户端进树前克隆):
  * 一条 sticky 紧凑栏回答"当前文件在哪 / 怎么回到浏览 / 能对当前文件做什么".
- * 结构: 左"所在目录" → 中部面包屑 + 实际文件名 → 右次级动作 (文件树/搜索/下载/
+ * 结构: 左"所在目录" → 中部面包屑 + 实际文件名 → 右次级动作 (书桌/搜索/下载/
  * 复制链接); <60rem 只留 所在目录 + 文件名 + "更多", 完整路径与全部动作收进原生
  * details 弹层 — 打开即看全, 不依赖 hover, 键盘/触控可达.
  * 栏体用与 body 水平内边距等量的负外边距取全宽; 颜色只来自 --cb-* 变量;
@@ -501,7 +499,7 @@ html:has(> body.cb-doc-page > .cb-reading-nav) {
 .cb-reading-nav {
   position: sticky;
   top: 0;
-  z-index: 30; /* 盖过正文与锚点目标; 树壳工具区(50)/抽屉(40) 在树模式下另设 */
+  z-index: 30; /* 盖过正文与锚点目标 */
   box-sizing: border-box;
   margin: 0 -1.5rem 1.25rem;
   padding: 0 1.5rem;
@@ -511,8 +509,7 @@ html:has(> body.cb-doc-page > .cb-reading-nav) {
   font-size: 12.8px;
   line-height: 1.5;
 }
-/* [hidden] 优先于本节的 display 声明: 树/复制动作在客户端就绪前必须真的不可见
- * (JS 也会给树模式下的整条导航加 hidden) */
+/* 未启用的书桌/复制动作不可见。 */
 .cb-reading-nav[hidden],
 .cb-reading-nav [hidden] {
   display: none !important;
@@ -526,7 +523,7 @@ html:has(> body.cb-doc-page > .cb-reading-nav) {
   min-height: 2.75rem;
   padding: 0.35rem 0;
 }
-/* 阅读动作 (所在目录/文件树/搜索/下载/复制链接/更多): 图标 + 文字标签 — 动作
+/* 阅读动作 (所在目录/书桌/搜索/下载/复制链接/更多): 图标 + 文字标签 — 动作
  * 含义不依赖 hover 提示; 与工具区图标按钮同一视觉体系 (方角边框 + 主题色) */
 .cb-reading-action, .cb-doc .cb-json-controls button {
   display: inline-flex;
@@ -780,357 +777,7 @@ html:has(> body.cb-doc-page > .cb-reading-nav) {
   }
 }
 
-/* ---------- 树模式外壳 (chapbook-browser.js) ---------- */
-
-/* 树模式布局: 左树 + 8px 调整器 + 右内容, 各自独立滚动. 列 1 宽由 JS 变量
- * --cb-tree-width 驱动 (默认 238px); 8px 调整器列即列间全部间隙 — 无额外 margin. */
-body.cb-tree-mode {
-  display: grid;
-  grid-template-columns: var(--cb-tree-width, 238px) 8px minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-  height: 100vh;
-  overflow: hidden;
-  background-color: var(--cb-bg);
-  color: var(--cb-text);
-}
-/* 共享工具区跨三列常驻壳顶行 (绝不隐藏/搬入树栏); 树/调整器/内容整体下移一行 */
-body.cb-tree-mode > .cb-topbar {
-  grid-column: 1 / -1;
-  grid-row: 1;
-  padding: 0.3em 8px;
-  border-bottom: 1px solid var(--cb-border);
-  background-color: var(--cb-bg);
-}
-body.cb-tree-mode > *:not(.cb-tree):not(.cb-tree-resizer):not(.cb-topbar) {
-  grid-column: 3;
-  grid-row: 2;
-  min-width: 0;
-}
-/* 树列: 滚动条隐藏 (wheel/PageDown 等滚动作不受影响), 可见宽度全给内容.
- * 无右边框 — 分隔线唯一来自调整器列内的 2px 伪线 (不得出现树边 + 把手双线);
- * 内边距由顶栏 (.cb-tree-toolbar) 与根列表 (.cb-tree-root) 各自承担. */
-body.cb-tree-mode .cb-tree {
-  grid-column: 1;
-  grid-row: 2 / -1;
-  overflow-y: auto;
-  scrollbar-width: none; /* Firefox */
-  background: var(--cb-soft-bg);
-  font-size: 0.85em;
-}
-body.cb-tree-mode .cb-tree::-webkit-scrollbar {
-  display: none; /* Chromium/Safari */
-}
-/* 树宽调整器: 整列 8px 命中区; ::before 是唯一 2px 分隔线 (left 3px, 列内
- * 居中). 树-内容总间隙 16px, 线心距两侧文本各约 8px: 树侧 = 列内边距 4px +
- * 列左半 3px + 线半宽 1px; 内容侧镜像 (见宽屏 pane 左内边距规则). */
-.cb-tree-resizer {
-  grid-column: 2;
-  grid-row: 2 / -1;
-  position: relative;
-  cursor: col-resize;
-  touch-action: none;
-}
-.cb-tree-resizer::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 3px;
-  width: 2px;
-  background: var(--cb-border);
-}
-/* 折叠按钮: 顶栏 (.cb-tree-toolbar) 子控件, 方角约 1.6rem x 2rem; 点击不触发
- * 拖拽/步进 — JS pointerdown/keydown 守卫仍排除 .cb-tree-collapse (防御纵深) */
-.cb-tree-collapse {
-  flex: none;
-  width: 1.6rem;
-  height: 2rem;
-  padding: 0;
-  font-size: 1em;
-  line-height: 1;
-  border: 1px solid var(--cb-border);
-  border-radius: 0;
-  background: var(--cb-soft-bg);
-  color: var(--cb-text);
-  cursor: pointer;
-}
-.cb-tree-collapse:hover {
-  border-color: var(--cb-accent);
-  color: var(--cb-accent);
-}
-/* 手动折叠 (宽屏): 树列与调整器列归零, 内容独占整宽; 树/调整器隐藏
- * (JS 另设 inert/hidden, 本规则兜底), 左缘恢复按钮悬浮. 生效类由 JS 控制
- * (窄屏恒展开), 窄屏媒体查询内再兜底一次. */
-body.cb-tree-mode.cb-tree-collapsed {
-  grid-template-columns: 0 0 minmax(0, 1fr);
-}
-body.cb-tree-mode.cb-tree-collapsed .cb-tree {
-  display: none;
-  pointer-events: none;
-}
-body.cb-tree-mode.cb-tree-collapsed .cb-tree-resizer {
-  display: none;
-  pointer-events: none;
-}
-/* 恢复按钮可见性由 JS hidden 属性同步, 不能无条件 display:none: 折叠前 JS
- * 必须先解除 hidden 再聚焦 (display:none 元素不可聚焦), 基规则只按 [hidden]
- * 隐藏; 折叠态规则特异性更高, 但折叠时 JS 恒 hidden=false, 展开时恒 true. */
-.cb-tree-restore[hidden] {
-  display: none; /* 仅折叠生效时可见 */
-}
-body.cb-tree-mode.cb-tree-collapsed .cb-tree-restore {
-  display: block;
-  position: fixed;
-  top: 50%;
-  left: 0;
-  transform: translateY(-50%);
-  z-index: 20;
-  width: 1.4rem;
-  height: 2.2rem;
-  padding: 0;
-  font-size: 1em;
-  line-height: 1;
-  border: 1px solid var(--cb-border);
-  border-left: none;
-  border-radius: 0 0.4em 0.4em 0;
-  background: var(--cb-soft-bg);
-  color: var(--cb-text);
-  cursor: pointer;
-}
-/* 键盘焦点可见性: 高对比 outline, 仅键盘触发 (鼠标点击不显示) — 树壳全部
- * 交互控件统一 (折叠/恢复/抽屉唤起), 保证纯键盘操作可定位焦点 */
-.cb-tree-collapse:focus-visible,
-.cb-tree-restore:focus-visible,
-.cb-tree-open:focus-visible {
-  outline: 2px solid var(--cb-accent);
-  outline-offset: 2px;
-}
-/* 拖拽期间: 全局 col-resize 光标 + 禁文本选择 (指针已捕获, 双保险) */
-body.cb-tree-resizing {
-  cursor: col-resize;
-  user-select: none;
-}
-/* 树模式下仅面包屑/预览面板让位 (树自身提供导航与预览); 共享工具区保持可见.
- * 独立阅读导航整体让位给克隆出来的浏览工具区 (JS 另设 hidden, 本规则兜底) */
-body.cb-tree-mode .cb-breadcrumb,
-body.cb-tree-mode #cb-preview,
-body.cb-tree-mode .cb-reading-nav {
-  display: none;
-}
-/* 内容区 (SPA 导航容器): 树模式下唯一滚动容器 (原 main/.cb-doc 独立滚动让位) */
-body.cb-tree-mode .cb-pane {
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-  min-width: 0;
-  min-height: 0;
-}
-/* 宽屏分隔呼吸: pane 左内边距 4px (px 精确, 与树列内边距 4px + 调整器列左右
- * 3px 半宽合成 16px 总间隙; 2px 分隔线居中, 线心距两侧文本各 8px). 窄屏抽屉
- * 无分隔线, 不加内容内边距 (抽屉行为不变). */
-@media (width >= 64rem) {
-  body.cb-tree-mode .cb-pane {
-    padding-left: 4px;
-  }
-}
-
-.cb-tree ul {
-  list-style: none;
-  margin: 0;
-  padding: 0 0 0 1.1em;
-}
-/* 根列表: 右内边距 4px 是树侧分隔呼吸的一半 (4px + 调整器列左半 3px + 线半宽
- * 1px = 线心距 8px). 必须压过通用 .cb-tree ul 的右 0 (同选择器优先级更高);
- * 左 1.1em 层级缩进与底部 0 保持现状 (嵌套 ul 仍走 .cb-tree ul 规则). */
-.cb-tree ul.cb-tree-root {
-  padding: 0 4px 0 1.1em;
-}
-.cb-tree-row {
-  display: flex;
-  align-items: center;
-  gap: 0.35em;
-  padding: 0.16em 0.4em;
-  border-radius: 0.3em;
-  cursor: pointer;
-}
-.cb-tree-row:hover {
-  background: var(--cb-border);
-}
-.cb-tree-node.cb-selected > .cb-tree-row {
-  background: var(--cb-accent);
-  color: var(--cb-bg);
-}
-.cb-tree-node.cb-current > .cb-tree-row {
-  font-weight: bold;
-}
-.cb-tree-twist {
-  flex: none;
-  width: 1em;
-  text-align: center;
-  font-size: 0.8em;
-}
-.cb-tree-icon {
-  flex: none;
-}
-.cb-tree-badge {
-  flex: none;
-  font-size: 0.68em;
-  padding: 0 0.35em;
-  border: 1px solid var(--cb-border);
-  border-radius: 0.3em;
-  color: var(--cb-muted);
-}
-.cb-tree-node bdi {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 顶栏: 搜索表单 + 折叠按钮 (宽屏常驻; 折叠/窄屏随树壳隐藏, 无宽度依赖) */
-.cb-tree-toolbar {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 0.4rem 4px 0.6rem; /* 水平呼吸 px 精确 (右 4px + 列左半 3px + 线半宽 1px = 8px) */
-}
-.cb-tree-search {
-  flex: 1;
-  padding: 0;
-}
-.cb-tree-search input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 0.35em 0.5em;
-  border: 1px solid var(--cb-border);
-  border-radius: 0.3em;
-  background: var(--cb-bg);
-  color: var(--cb-text);
-}
-
-/* 树模式下原生打开控制全部移除 (Q17/advisory: 控制移除 + 路径 gating 双保险) */
-body.cb-tree-mode [data-cb-action="native"] {
-  display: none;
-}
-/* ---------- 窄屏抽屉 (Q15): <64rem 树变 off-canvas 抽屉 ----------
- * 零依赖 CSS transform + 遮罩, 两种壳共用; 开合类挂 body.cb-drawer-open
- * (JS 随树壳创建/销毁配套元素; 宽屏无对应规则, 恒为常驻左树). */
-.cb-tree-scrim,
-.cb-tree-open {
-  display: none; /* 仅窄屏树模式可见 */
-}
-
-@media (width < 64rem) {
-  /* 内容独占整宽; 工具区仍占壳顶行 (row 1) */
-  body.cb-tree-mode {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  body.cb-tree-mode > .cb-topbar {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  body.cb-tree-mode > *:not(.cb-tree):not(.cb-tree-resizer):not(.cb-topbar) {
-    grid-column: 1;
-    grid-row: 2;
-  }
-  /* 窄屏抽屉: resizer 隐藏, --cb-tree-width 不参与 (树宽由抽屉宽度决定) */
-  body.cb-tree-mode .cb-tree-resizer {
-    display: none;
-  }
-  /* 窄屏抽屉: 折叠按钮是宽屏控件, 抽屉内隐藏 — display:none 不可聚焦/点击,
-   * 抽屉交互绝不触碰折叠偏好 (偏好只由宽屏按钮写入) */
-  body.cb-tree-mode .cb-tree-collapse {
-    display: none;
-  }
-  /* 折叠态兜底: 窄屏抽屉恒展开 — JS 已按 !narrow 移除生效类; 类残留时同样
-   * 回到单列抽屉布局, 宽屏折叠/恢复控件隐藏 */
-  body.cb-tree-mode.cb-tree-collapsed {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  body.cb-tree-mode.cb-tree-collapsed .cb-tree {
-    display: block;
-    pointer-events: auto;
-  }
-  body.cb-tree-mode.cb-tree-collapsed .cb-tree-restore {
-    display: none;
-  }
-  /* 树: off-canvas, 默认移出左缘; 打开时滑入 */
-  body.cb-tree-mode .cb-tree {
-    position: fixed;
-    top: var(--cb-topbar-bottom, 0px);
-    left: 0;
-    bottom: 0;
-    z-index: 40;
-    width: min(17rem, 85vw);
-    grid-column: auto;
-    grid-row: auto;
-    border-right: 1px solid var(--cb-border);
-    box-shadow: 0 0 1.25rem rgba(0, 0, 0, 0.35);
-    transform: translateX(-100%);
-    visibility: hidden;
-    transition: transform 0.25s ease, visibility 0s linear 0.25s;
-  }
-  body.cb-tree-mode.cb-drawer-open .cb-tree {
-    transform: translateX(0);
-    visibility: visible;
-    transition: transform 0.25s ease, visibility 0s;
-  }
-  /* 遮罩: 盖住内容区, 点击收起 (visibility 延迟到滑出结束后再隐藏) */
-  body.cb-tree-mode .cb-tree-scrim {
-    display: block;
-    position: fixed;
-    inset: var(--cb-topbar-bottom, 0px) 0 0;
-    z-index: 25;
-    background: rgba(0, 0, 0, 0.45);
-    opacity: 0;
-    visibility: hidden;
-    transition: opacity 0.25s ease, visibility 0s linear 0.25s;
-  }
-  body.cb-tree-mode.cb-drawer-open .cb-tree-scrim {
-    opacity: 1;
-    visibility: visible;
-    transition: opacity 0.25s ease, visibility 0s;
-  }
-  /* 唤起按钮: 左下角悬浮 (壳顶行是共享工具区, 避免遮挡搜索/控件) */
-  body.cb-tree-mode .cb-tree-open {
-    display: block;
-    position: fixed;
-    bottom: 1rem;
-    left: 1rem;
-    z-index: 20;
-    padding: 0.35em 0.8em;
-    font-size: 0.85em;
-    border: 1px solid var(--cb-border);
-    border-radius: 0.4em;
-    background: var(--cb-soft-bg);
-    color: var(--cb-text);
-    cursor: pointer;
-  }
-  body.cb-tree-mode .cb-tree-open:hover {
-    border-color: var(--cb-accent);
-    color: var(--cb-accent);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  body.cb-tree-mode .cb-tree,
-  body.cb-tree-mode .cb-tree-scrim {
-    transition: none;
-  }
-}
-
-/* 恢复 pane 错误横幅样式 (ticket 06, 实现 08 时误删) */
-body.cb-tree-mode .cb-pane .cb-pane-error {
-  margin: 1rem 1.5rem 0;
-  padding: 0.6em 1em;
-  border: 1px solid var(--cb-border);
-  border-left: 4px solid #cf222e;
-  border-radius: 0 6px 6px 0;
-  background: var(--cb-soft-bg);
-  color: var(--cb-muted);
-}
-
-/* ---------- 宿主无关的 fragment 样式 (设计门 P1) ----------
- * 目录迷你列表原在 theme.css (仅目录页宿主加载); 文档页宿主的树模式 pane
- * 同样注入 .cb-dir-mini, 故样式必须进所有宿主都加载的 doc.css. */
+/* 预览面板的目录片段 */
 .cb-dir-mini {
   list-style: none;
   margin: 0;
@@ -1150,30 +797,8 @@ body.cb-tree-mode .cb-pane .cb-pane-error {
   white-space: nowrap;
 }
 
-/* 树模式外壳几何体宿主无关: 文档页宿主的 .cb-doc-page 栏宽/边距让位给
- * pane 布局 (目录页宿主无 .cb-doc-page, 本规则不命中) */
-body.cb-tree-mode.cb-doc-page {
-  max-width: none;
-  margin: 0;
-  padding: 0;
-}
-
-/* 宿主无关的树壳度量 (设计门 P1): dir 宿主 root 80% 与 doc 宿主 root 16px
- * 不同 — 树宽由 JS --cb-tree-width 变量驱动 (两宿主同源, 默认 238px),
- * 字号用固定 px, 两宿主一致 */
-body.cb-tree-mode .cb-tree {
-  font-size: 12.8px;
-}
-
-/* 宿主无关的树模式 body 几何 (设计门 P1 复验): dir 宿主的 Materialize body
- * margin 会偏移 grid; 树模式统一 body 边距, 两宿主 shell bounds 一致 */
-body.cb-tree-mode {
-  margin: 0;
-  padding: 0;
-}
-
 /* ---------- HTML 预览 (服务端 fragment + sandboxed iframe) ----------
- * 原生页面由浏览器渲染, iframe 填满预览面板或树内容区, 内部自行滚动.
+ * 原生页面由浏览器渲染, iframe 填满预览面板或书桌阅读栏, 内部自行滚动.
  * sandbox 只由服务端 raw CSP 与 iframe 属性提供 (均仅 allow-scripts),
  * 这里的布局规则不参与任何安全判定. */
 .cb-html-preview {
@@ -1192,48 +817,6 @@ body.cb-tree-mode {
 .cb-preview-content:has(> .cb-fragment > .cb-html-preview) {
   padding: 0;
 }
-/* 高度链路: 面板 flex 项 / 树 grid 项 -> fragment wrapper -> .cb-doc -> iframe */
-.cb-preview-content > .cb-fragment:has(> .cb-html-preview),
-.cb-pane > .cb-fragment:has(> .cb-html-preview) {
+.cb-preview-content > .cb-fragment:has(> .cb-html-preview) {
   height: 100%;
-}
-
-/* 树内容区工具栏: 只承载 HTML 文件的 页面/源码 切换; 其余内容保持 hidden.
- * 工具栏与内容同为 .cb-pane 的 flex 子项, HTML wrapper 占满剩余高度, 非 HTML
- * wrapper 保持自然高度并由 .cb-pane 滚动. */
-.cb-pane-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  flex: none;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 0.75rem;
-  border-bottom: 1px solid var(--cb-border);
-  background-color: var(--cb-soft);
-}
-.cb-pane-toolbar[hidden] {
-  display: none;
-}
-.cb-pane-toolbar button {
-  padding: 0.15rem 0.5rem;
-  border: 1px solid var(--cb-border);
-  border-radius: 4px;
-  background-color: var(--cb-bg);
-  color: var(--cb-text);
-  font-size: 12px;
-  cursor: pointer;
-}
-.cb-pane-toolbar button:hover {
-  background-color: var(--cb-hover);
-}
-body.cb-tree-mode .cb-pane > .cb-fragment {
-  flex: 0 0 auto;
-}
-body.cb-tree-mode .cb-pane > .cb-fragment:has(> .cb-html-preview) {
-  flex: 1 1 auto;
-  min-height: 0;
-  height: auto;
 }

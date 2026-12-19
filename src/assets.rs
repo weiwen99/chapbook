@@ -220,7 +220,7 @@ mod tests {
     /// 副指针 (isPrimary=false)/已有 owner 一律拒绝; move/end 只认持有手势的
     /// pointerId (owner 匹配 true, 其他 pointerId 或无 owner false).
     #[test]
-    fn browser_js_tree_resize_pointer_ownership_matrix() {
+    fn browser_js_desk_resize_pointer_ownership_matrix() {
         let ctx = quick_js::Context::new().expect("quick-js context");
         // CommonJS 钩子 shim: 与 Node 的 module.exports 语义一致 (浏览器无 module).
         ctx.eval("globalThis.module = { exports: {} };")
@@ -228,9 +228,9 @@ mod tests {
         ctx.eval(BROWSER_JS).expect("eval BROWSER_JS");
         // 期望 true: 主指针左键且无 owner 可开始; owner 的 move/end 通行.
         for expr in [
-            "canStartTreeResize({button:0,isPrimary:true}, null)",
-            "canStartTreeResize({button:0}, null)",
-            "ownsTreeResize({pointerId:7}, 7)",
+            "canStartDeskResize({button:0,isPrimary:true}, null)",
+            "canStartDeskResize({button:0}, null)",
+            "ownsDeskResize({pointerId:7}, 7)",
         ] {
             let js = format!("module.exports.{expr}");
             let got = ctx.eval(&js).expect("ownership helper must not throw");
@@ -242,195 +242,20 @@ mod tests {
         // 期望 false: 右键/中键/副指针/已有 owner 不可开始; 非 owner 指针或
         // 无 owner 的 move/end 不可通行.
         for expr in [
-            "canStartTreeResize({button:2,isPrimary:true}, null)",
-            "canStartTreeResize({button:1,isPrimary:true}, null)",
-            "canStartTreeResize({button:0,isPrimary:false}, null)",
-            "canStartTreeResize({button:0,isPrimary:true}, 7)",
-            "canStartTreeResize({button:2,isPrimary:true}, 7)",
-            "ownsTreeResize({pointerId:7}, null)",
-            "ownsTreeResize({pointerId:8}, 7)",
-            "ownsTreeResize({pointerId:7}, 8)",
+            "canStartDeskResize({button:2,isPrimary:true}, null)",
+            "canStartDeskResize({button:1,isPrimary:true}, null)",
+            "canStartDeskResize({button:0,isPrimary:false}, null)",
+            "canStartDeskResize({button:0,isPrimary:true}, 7)",
+            "canStartDeskResize({button:2,isPrimary:true}, 7)",
+            "ownsDeskResize({pointerId:7}, null)",
+            "ownsDeskResize({pointerId:8}, 7)",
+            "ownsDeskResize({pointerId:7}, 8)",
         ] {
             let js = format!("module.exports.{expr}");
             let got = ctx.eval(&js).expect("ownership helper must not throw");
             assert!(
                 matches!(got, quick_js::JsValue::Bool(false)),
                 "{expr}: expected false, got {got:?}"
-            );
-        }
-    }
-
-    /// 可执行行为矩阵: 折叠/展开焦点落点纯函数 (collapseFocusTarget) 在 QuickJS
-    /// 中真实执行, 覆盖全部过渡与 no-op:
-    /// - 折叠生效 (nextCollapsed): 焦点在树内/调整器内/抽屉唤起按钮 → 'restore'
-    ///   (inert/隐藏元素不可聚焦, 必须提前移交); 焦点在恢复按钮自身或受影响
-    ///   控件之外 → null (恢复按钮保持可见, 无需移交);
-    /// - 展开生效 (!nextCollapsed): 焦点在恢复按钮 → 窄屏 'drawer' (恢复按钮
-    ///   即将隐藏, 抽屉唤起按钮可见) / 宽屏 'collapse' (折叠按钮在树顶栏内,
-    ///   树列重新可见); 宽屏下抽屉唤起按钮焦点 → 'collapse'; 焦点在树内/调整器
-    ///   内/其余 → null (元素保持可见/可聚焦, 不移交).
-    #[test]
-    fn browser_js_tree_collapse_focus_target_matrix() {
-        let ctx = quick_js::Context::new().expect("quick-js context");
-        // CommonJS 钩子 shim: 与 Node 的 module.exports 语义一致 (浏览器无 module).
-        ctx.eval("globalThis.module = { exports: {} };")
-            .expect("CommonJS module shim");
-        ctx.eval(BROWSER_JS).expect("eval BROWSER_JS");
-        // 期望 'restore': 折叠生效时树内/调整器内/抽屉唤起按钮焦点一律移交恢复按钮.
-        for expr in [
-            "collapseFocusTarget(true, false, 'tree')",
-            "collapseFocusTarget(true, false, 'resizer')",
-            "collapseFocusTarget(true, false, 'drawer')",
-        ] {
-            let got = ctx
-                .eval(&format!("module.exports.{expr}"))
-                .expect("collapseFocusTarget must not throw");
-            assert_eq!(
-                got.as_str(),
-                Some("restore"),
-                "{expr}: expected restore, got {got:?}"
-            );
-        }
-        // 期望 'collapse': 宽屏展开 — 恢复按钮焦点落回折叠按钮; 抽屉唤起按钮
-        // 焦点落回折叠按钮 (树列重新可见).
-        for expr in [
-            "collapseFocusTarget(false, false, 'restore')",
-            "collapseFocusTarget(false, false, 'drawer')",
-        ] {
-            let got = ctx
-                .eval(&format!("module.exports.{expr}"))
-                .expect("collapseFocusTarget must not throw");
-            assert_eq!(
-                got.as_str(),
-                Some("collapse"),
-                "{expr}: expected collapse, got {got:?}"
-            );
-        }
-        // 期望 'drawer': 收窄到抽屉且焦点在恢复按钮 → 移交可见的抽屉唤起按钮.
-        let expr = "collapseFocusTarget(false, true, 'restore')";
-        let got = ctx
-            .eval(&format!("module.exports.{expr}"))
-            .expect("collapseFocusTarget must not throw");
-        assert_eq!(
-            got.as_str(),
-            Some("drawer"),
-            "{expr}: expected drawer, got {got:?}"
-        );
-        // 期望 null (不移交): 焦点元素保持可见/可聚焦, 或不在受影响控件内.
-        for expr in [
-            "collapseFocusTarget(false, false, 'tree')",
-            "collapseFocusTarget(false, false, 'resizer')",
-            "collapseFocusTarget(false, false, null)",
-            "collapseFocusTarget(false, true, 'tree')",
-            "collapseFocusTarget(false, true, 'resizer')",
-            "collapseFocusTarget(false, true, 'drawer')",
-            "collapseFocusTarget(false, true, null)",
-            "collapseFocusTarget(true, false, 'restore')",
-            "collapseFocusTarget(true, false, null)",
-            "collapseFocusTarget(true, true, 'restore')",
-            "collapseFocusTarget(true, true, null)",
-        ] {
-            let got = ctx
-                .eval(&format!("module.exports.{expr}"))
-                .expect("collapseFocusTarget must not throw");
-            assert!(
-                matches!(got, quick_js::JsValue::Null),
-                "{expr}: expected null, got {got:?}"
-            );
-        }
-    }
-
-    /// 任务 5 质量收尾: 树键范围纯函数在 QuickJS 中真实执行. 行为矩阵:
-    /// - Escape: 搜索框聚焦 → 'escape-search' (失焦/先收抽屉), 即使树根同聚焦
-    ///   (搜索优先); 树根聚焦 → 'tree' (清选中/收抽屉); 其余 (pane/按钮/切换/
-    ///   body) → null;
-    /// - '/': 非可编辑即 'focus-search' (刻意全局快捷, 聚焦树搜索); 可编辑
-    ///   (搜索框内输入) → null (原样输入 '/' 字符);
-    /// - Arrow/Enter/Backspace/PageUp/PageDown: 仅树根聚焦 → 'tree'; pane/
-    ///   按钮/body 聚焦 → null (不阻断原生滚动/激活); 可编辑目标 → null;
-    /// - 未知键一律 null.
-    #[test]
-    fn browser_js_tree_key_scope_matrix() {
-        let ctx = quick_js::Context::new().expect("quick-js context");
-        // CommonJS 钩子 shim: 与 Node 的 module.exports 语义一致 (浏览器无 module).
-        ctx.eval("globalThis.module = { exports: {} };")
-            .expect("CommonJS module shim");
-        ctx.eval(BROWSER_JS).expect("eval BROWSER_JS");
-        // 'escape-search': Escape 且搜索框聚焦 (可编辑与否均可, 搜索优先于树根).
-        for expr in [
-            "treeKeyScope('Escape', true, false, true)",
-            "treeKeyScope('Escape', false, false, true)",
-            "treeKeyScope('Escape', true, true, true)",
-        ] {
-            let got = ctx
-                .eval(&format!("module.exports.{expr}"))
-                .expect("treeKeyScope must not throw");
-            assert_eq!(
-                got.as_str(),
-                Some("escape-search"),
-                "{expr}: expected escape-search, got {got:?}"
-            );
-        }
-        // 'tree': 树根聚焦的 Escape 与全部树导航键.
-        for expr in [
-            "treeKeyScope('Escape', false, true, false)",
-            "treeKeyScope('ArrowDown', false, true, false)",
-            "treeKeyScope('ArrowUp', false, true, false)",
-            "treeKeyScope('ArrowLeft', false, true, false)",
-            "treeKeyScope('ArrowRight', false, true, false)",
-            "treeKeyScope('Enter', false, true, false)",
-            "treeKeyScope('Backspace', false, true, false)",
-            "treeKeyScope('PageUp', false, true, false)",
-            "treeKeyScope('PageDown', false, true, false)",
-        ] {
-            let got = ctx
-                .eval(&format!("module.exports.{expr}"))
-                .expect("treeKeyScope must not throw");
-            assert_eq!(
-                got.as_str(),
-                Some("tree"),
-                "{expr}: expected tree, got {got:?}"
-            );
-        }
-        // 'focus-search': '/' 且非可编辑 (树根聚焦 / pane / 按钮 / body).
-        for expr in [
-            "treeKeyScope('/', false, false, false)",
-            "treeKeyScope('/', false, true, false)",
-        ] {
-            let got = ctx
-                .eval(&format!("module.exports.{expr}"))
-                .expect("treeKeyScope must not throw");
-            assert_eq!(
-                got.as_str(),
-                Some("focus-search"),
-                "{expr}: expected focus-search, got {got:?}"
-            );
-        }
-        // null: pane/按钮/body 聚焦的 Escape 与导航键 (不阻断默认); 可编辑目标
-        // 的导航键与 '/' (原样输入); 未知键.
-        for expr in [
-            "treeKeyScope('Escape', false, false, false)",
-            "treeKeyScope('ArrowDown', false, false, false)",
-            "treeKeyScope('ArrowUp', false, false, false)",
-            "treeKeyScope('ArrowLeft', false, false, false)",
-            "treeKeyScope('ArrowRight', false, false, false)",
-            "treeKeyScope('Enter', false, false, false)",
-            "treeKeyScope('Backspace', false, false, false)",
-            "treeKeyScope('PageUp', false, false, false)",
-            "treeKeyScope('PageDown', false, false, false)",
-            "treeKeyScope('Escape', true, false, false)",
-            "treeKeyScope('/', true, false, false)",
-            "treeKeyScope('/', true, false, true)",
-            "treeKeyScope('ArrowDown', true, true, false)",
-            "treeKeyScope('ArrowDown', true, true, true)",
-            "treeKeyScope('j', false, true, false)",
-        ] {
-            let got = ctx
-                .eval(&format!("module.exports.{expr}"))
-                .expect("treeKeyScope must not throw");
-            assert!(
-                matches!(got, quick_js::JsValue::Null),
-                "{expr}: expected null, got {got:?}"
             );
         }
     }
@@ -503,32 +328,8 @@ mod tests {
         }
     }
 
-    /// 可执行行为矩阵: 树行新 tab 语义与列表/网格文件名 anchor 对齐 —
-    /// ⌘/Ctrl/Shift 参与, Alt 不参与, 普通点击仍走 content 导航.
-    #[test]
-    fn browser_js_tree_row_new_tab_modifiers() {
-        let ctx = quick_js::Context::new().expect("quick-js context");
-        ctx.eval("globalThis.module = { exports: {} };")
-            .expect("CommonJS module shim");
-        ctx.eval(BROWSER_JS).expect("eval BROWSER_JS");
-        for (event, expected) in [
-            ("{}", false),
-            ("{metaKey:true}", true),
-            ("{ctrlKey:true}", true),
-            ("{shiftKey:true}", true),
-            ("{altKey:true}", false),
-            ("{metaKey:false,ctrlKey:false,shiftKey:false}", false),
-        ] {
-            let expr = format!("module.exports.treeRowOpensNewTab({event})");
-            let got = ctx.eval(&expr).expect("treeRowOpensNewTab must not throw");
-            assert!(
-                matches!(got, quick_js::JsValue::Bool(b) if b == expected),
-                "{expr}: expected {expected}"
-            );
-        }
-    }
     /// 可执行行为矩阵: 新版浏览状态纯 seam (QuickJS 真实执行真实导出) —
-    /// 版本化提交裁决 (treeLoadDecision)、视图循环 (nextBrowseView)、
+    /// 视图循环 (nextBrowseView)、
     /// 隐藏焦点回退 (nearestVisibleIndex)、父编码路径 (parentEncodedPath)、
     /// query 精确语法 (isValidSort/isValidHidden) 与 managed 快照 (isValidSnapshot).
     #[test]
@@ -555,27 +356,7 @@ mod tests {
             .expect("CommonJS module shim");
         ctx.eval(BROWSER_JS).expect("eval BROWSER_JS");
 
-        // treeLoadDecision(shellCurrent, versionCurrent, navRequired, navCurrent):
-        // 旧壳 drop; 旧选项版本 success/error 一律 stale; 当前版本但导航过期只共享
-        // 缓存 (cache); 壳/版本/导航全当前才 install.
-        for (shell, version, nav_required, nav_current, expected) in [
-            (false, true, false, true, "drop"),
-            (false, false, false, false, "drop"),
-            (false, false, true, false, "drop"),
-            (true, false, true, true, "stale"),
-            (true, false, false, false, "stale"),
-            (true, true, true, false, "cache"),
-            (true, true, true, true, "install"),
-            (true, true, false, false, "install"),
-        ] {
-            let expr = format!(
-                "module.exports.treeLoadDecision({shell}, {version}, {nav_required}, {nav_current})"
-            );
-            assert_eq!(eval_str(&ctx, &expr), Some(expected.to_string()), "{expr}");
-        }
-
-        // nextBrowseView: list -> grid -> tree -> list (Q16)
-        for (from, to) in [("list", "grid"), ("grid", "tree"), ("tree", "list")] {
+        for (from, to) in [("list", "grid"), ("grid", "list")] {
             let expr = format!("module.exports.nextBrowseView('{from}')");
             assert_eq!(eval_str(&ctx, &expr), Some(to.to_string()), "{expr}");
         }

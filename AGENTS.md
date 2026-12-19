@@ -134,7 +134,7 @@ tests/
    themeVariables 内——theme-base 读 `overrides.darkMode` 计算派生色，顶层
    `MermaidConfig.darkMode` 不参与主题计算），字体取图所在 `.cb-doc` 的 computed fontFamily；
    监听 `prefers-color-scheme` 切换全量重渲（主题色渲染时烘焙进 SVG）。
-   预览面板与树模式 fragment 注入后由同一驱动扫描渲染；Office/CSV 与 .md 同管线自动获得支持。
+   预览面板与书桌 fragment 注入后由同一驱动扫描渲染；Office/CSV 与 .md 同管线自动获得支持。
    已废弃：Markdeep 客户端渲染与 pandoc/emacs 子进程管线（提案
    docs/2026-08-05-proposal-remove-dependency-of-pandoc.org，Phase 1/2 已实施）。
 6. 文件服务必须支持 Range（tower-http `ServeFile` 提供）；缺失文件 404。
@@ -173,8 +173,8 @@ tests/
     fragment 本身不含原始文件字节；raw/完整页/下载仍是 ServeFile 原文，响应 CSP 不变。
     同名文件加 `?fragment=1&source=1` 时改为复用代码 fragment 管线（syntect/行号/
     1 MiB/严格 UTF-8）；`source` 只是 fragment 修饰符，单独出现或用于非 HTML 时忽略，
-    不改变 raw/完整页/下载与 iframe 预览。预览面板与树内容区共用该 fragment：
-    两处都有 HTML 文件专用的 页面/源码 切换，树内容区切换不写 URL/历史快照。
+    不改变 raw/完整页/下载与 iframe 预览。预览面板与书桌阅读栏共用该 fragment：
+    两处都有 HTML 文件专用的 页面/源码 切换，书桌阅读栏切换不写 URL/历史快照。
     最终 ResponseMode 为 fragment 时，参数/缺失路径 404、路径提取 400、穿越 403、搜索忙 429
     等错误也使用安全 HTML + nosniff，保留状态与 Retry-After；download/raw 仍优先。
 11. `GET /__/search?q=...` 递归搜索文件名（目录也参与），大小写不敏感、上限 500。
@@ -196,23 +196,20 @@ tests/
     Linux/macOS 的 `xdg-open`/`open` 使用单 path argv、null stdio、`kill_on_drop`，由 Tokio task 异步 wait 回收；
     Windows 使用 `ShellExecuteExW` 与 UTF-16 路径，无 shell、无参数拼接，由系统管理默认应用生命周期。
     `.pdf` 文件（按 `data-kind="file"` + 编码后缀 `.pdf` 双条件判定，目录名 `folder.pdf`
-    不受影响）在列表、网格的预览、树导航与迷你列表点击一律 `window.open` 新 tab 交给浏览器原生查看器，
+    不受影响）在列表、网格的预览与迷你列表点击一律 `window.open` 新 tab 交给浏览器原生查看器，
     不 SPA、不进预览面板；服务端对 PDF 的 200/206 响应省略 sandbox 保证查看器可渲染。书桌用原文件 URL 内嵌 PDF，另提供新标签入口。
-15. 启用 JS 的目录页默认书桌；保留已选的旧视图。书桌按目录 path 导航，打开文件只改变打开条目，目录刷新不重新加载正文；切回旧壳走完整页交接。进入书桌和树都清除 native 能力。
-    书桌/树/列表/网格为互斥浏览视图；后三者使用顶部 SVG 图标与 hover/focus 提示，另有「书桌」按钮；共用隐藏开关
-    和六键排序。树节点 ⌘/Ctrl/Shift+点击与中键在新 tab 打开完整页，普通点击仍走内容区导航。
-    树内容区打开 HTML 文件时显示 页面/源码 工具栏（仅 HTML；目录与非 HTML 文档隐藏）。
+15. 浏览视图为书桌、列表、网格。目录默认书桌，文件栏只列一层；打开文件不改变目录，切换目录和刷新不重载正文。
+    `tree` 仅是旧偏好或历史输入。按 [ADR 0004](docs/adr/0004-retire-tree-view.md) 在读取时转换，保留 `/__/tree` 目录 JSON。
+    列表、网格使用顶部图标和 hover/focus 提示，`v` 在两者间切换；目录页另有「书桌」按钮。
     独立阅读页不属于浏览视图，使用独立吸顶导航，不显示浏览视图／隐藏／排序控件。
     “所在目录”沿用保存视图（默认书桌）与当前规则，仅定位可见文件，不打开预览、不改偏好。
-    阅读页进入文件树新增一个历史项，后退恢复阅读页及原阅读位置；完整约定见
-    [.scratch/reading-navigation/spec.md](.scratch/reading-navigation/spec.md)。
+    “在书桌中打开”在父目录继续阅读当前文件，新增一个历史项，后退恢复独立阅读页及原阅读位置。
     冷进入显式 URL > 同源偏好 > 默认；有效历史快照在 reload/popstate/BFCache 时优先，
     恢复不回写偏好，用户控件只保存改变的字段。同位置控件 replace，实际导航 push；
     URL 分享 q/sort/hidden/hash，不含布局，`view=1` 仍是响应模式。无 JS 使用真实列表链接/表单。
-    显示规则版本使旧成功/错误失效；不同展开分支独立恢复，空分支不永久叶子化；
-    隐藏焦点回退不打开其他条目，不改变文档正文，排序/隐藏不重新转换打开的文档。
-    native-open 仅完整目录/搜索的列表、网格持有 token；进入树清除 token/动作/handler，
-    退出树经同上下文完整可信页恢复能力，fragment、快照与存储永不传播 token。
+    旧规则下的过期请求不得改写当前内容。隐藏选中项不打开其他条目，排序和隐藏不重新转换打开的文档。
+    native-open 仅完整目录/搜索的列表、网格持有 token。进入书桌清除能力，切回列表或网格时经完整可信页恢复；
+    fragment、快照与存储永不传播 token。
 16. EPUB 不再走 Office 的 Markdown serializer：一次 `anydoc::to_document` 保留资产与源锚点，
     FB2 映射同一 model，共用受控 HTML、slug/TOC 和 `render::dangerous_url`。FB2 各 body（含 notes）
     保持源顺序，内容内 URI fragment 只 percent-decode 一次；不改变文件 action identity。
@@ -221,7 +218,7 @@ tests/
     有界中央目录快照，不能让 zip fallback 到未校验 footer。页任务独立 `page_gate(2)` 等待，
     permit 仍由真实阻塞任务持有；资源成功与错误均 `nosniff`、CSP `sandbox`、`no-store`。
     FB2/SVG XML 在 DOM 前拒绝内部 DTD subset，并限制 `<`/`=` 字面计数；外部实体 resolver 关闭。
-    不解包到磁盘、不缓存、不新增前端解析器；完整页无 JS 可读，fragment 复用现有面板/树。
+    不解包到磁盘、不缓存、不新增前端解析器；完整页无 JS 可读，fragment 复用现有面板/书桌。
     限额、降级与不支持范围以 [.scratch/book-previews/spec.md](.scratch/book-previews/spec.md) 为准。
 
 ## 安全不变量

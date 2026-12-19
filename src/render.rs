@@ -2,9 +2,7 @@
 //!
 //! - 目录/搜索完整页共用 [`page_shell`]: 同一套顶部工具区 ([`topbar`])、面包屑、
 //!   预览面板与 native token meta; 独立阅读页由 [`doc_page`] 输出自己的
-//!   [`reading_nav`] (位置/返回浏览/文件动作), 浏览工具区只以惰性
-//!   `<template id="cb-browse-topbar">` 供树视图克隆 — 初始阅读 DOM 不含活的
-//!   浏览控件.
+//!   [`reading_nav`] (位置/返回浏览/文件动作)，不含浏览工具区。
 //! - 列表/网格/fragment 的全部导航链接与搜索表单统一保留有效显示规则
 //!   (`sort=Column:Order&hidden=0|1`; 搜索页带 q), 实际离开搜索才移除 q.
 //! - 非 UTF-8 名称一律 display-only (无 anchor / 无 action identity), 仅显示
@@ -12,8 +10,8 @@
 //! - 阅读导航的 href/identity 一律取自 canonical encoded path (显示文本只经其
 //!   逐段解码 + 显示 codec), 两者绝不互推; identity 缺失时 fail-closed.
 //! - 工具区不含 inline handler: 视图图标组/隐藏项开关/排序入口在无 JS 时以
-//!   真实链接或原生 details/summary 工作 (树/网格按真实能力渐进增强);
-//!   阅读导航的树/复制入口在客户端就绪前保持 `hidden`, 不伪装可执行.
+//!   真实链接或原生 details/summary 工作 (网格按真实能力渐进增强);
+//!   阅读导航的书桌/复制入口在客户端就绪前保持 `hidden`, 不伪装可执行.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -148,13 +146,10 @@ fn icon(glyph: Markup) -> Markup {
     }
 }
 
-fn icon_tree() -> Markup {
+fn icon_desk() -> Markup {
     icon(html! {
-        path d="M2.5 2.5v11" {}
-        path d="M2.5 5.5h3.5" {}
-        path d="M2.5 10.5h3.5" {}
-        rect x="6" y="3.5" width="7.5" height="4" {}
-        rect x="6" y="8.5" width="7.5" height="4" {}
+        rect x="1.5" y="2.5" width="13" height="11" {}
+        path d="M6 2.5v11" {}
     })
 }
 
@@ -227,10 +222,9 @@ fn icon_more() -> Markup {
     })
 }
 
-/// 统一顶部工具区 (目录/搜索完整页共用; 独立阅读页只经 [`doc_page`] 的惰性
-/// template 提供给树视图): 左搜索, 右树/列表/网格图标组 + 隐藏项开关 + 排序入口.
+/// 目录和搜索完整页：搜索、列表/网格、隐藏项和排序。
 ///
-/// - 树/网格图标服务端 `aria-disabled` (无 JS 不伪造树/网格), 由客户端启用;
+/// - 网格图标服务端 `aria-disabled` (无 JS 不伪造网格), 由客户端启用;
 ///   列表入口是真实 anchor (当前浏览位置 + 有效显示规则), 无 JS 可用.
 /// - 隐藏项开关是 anchor (href = 切换后的 hidden, 保留 sort/q).
 /// - 排序入口是原生 details/summary (键盘可打开, 无 JS 可用), 十二个链接
@@ -254,11 +248,6 @@ fn topbar(q: Option<&str>, options: ListingOptions, list_href: &str) -> Markup {
                 input type="hidden" name="hidden" value=(hidden_value(options));
             }
             div.cb-view-group role="group" aria-label="浏览视图" {
-                button type="button" class="cb-icon-btn cb-view-btn" data-cb-view="tree"
-                    aria-pressed="false" aria-disabled="true" aria-label="树视图"
-                    data-cb-tip="树视图（需启用 JavaScript）" {
-                    (icon_tree())
-                }
                 a class="cb-icon-btn cb-view-btn" data-cb-view="list" href=(list_href)
                     aria-pressed="true" aria-label="列表视图" data-cb-tip="列表视图" {
                     (icon_list())
@@ -486,7 +475,7 @@ fn page_shell(shell: PageShell) -> Markup {
                 link rel="stylesheet" href="/__/static/css/materialize.min.css";
                 link rel="stylesheet" href="/__/static/css/chapbook-theme.css";
                 link rel="stylesheet" href="/__/static/css/chapbook-doc.css";
-                // KaTeX: 目录页预览面板与树模式内容区是文档片段的宿主,
+                // KaTeX: 目录页预览面板与书桌阅读栏是文档片段的宿主,
                 // 预加载样式表 (字体按需加载); 与 doc_page 同一资产.
                 link rel="stylesheet" href="/__/static/katex/katex.min.css";
                 script src="/__/static/js/chapbook-browser.js" defer {}
@@ -1091,15 +1080,15 @@ fn reading_search(slot: &str, options: ListingOptions) -> Markup {
     }
 }
 
-/// 阅读页"在文件树中浏览" (Q6/Q13): 服务端 `hidden` — 无 JS 不出现假树入口,
+/// 阅读页"在书桌中打开" (Q6/Q13): 服务端 `hidden` — 无 JS 不出现无效入口,
 /// 客户端就绪后解除. 不是浏览视图控件 (无 `data-cb-view`): 点击是真实导航.
-fn reading_tree_button(slot: &str) -> Markup {
+fn reading_desk_button(slot: &str) -> Markup {
     html! {
         button type="button" class=(format!("cb-reading-action {}", reading_slot_class(slot)))
-            data-cb-reading-tree id=(reading_id("tree", slot)) hidden
-            aria-label="在文件树中浏览" data-cb-tip="在文件树中浏览" {
-            (icon_tree())
-            span.cb-reading-label { "文件树" }
+            data-cb-reading-desk id=(reading_id("desk", slot)) hidden
+            aria-label="在书桌中打开" data-cb-tip="在书桌中打开" {
+            (icon_desk())
+            span.cb-reading-label { "书桌" }
         }
     }
 }
@@ -1131,11 +1120,11 @@ fn reading_copy_button(slot: &str) -> Markup {
     }
 }
 
-/// 阅读页次级动作组 (桌面栏与窄屏"更多"菜单同一顺序): 文件树 / 搜索 / 下载 /
-/// 复制链接. 下载与搜索无 JS 可用; 树与复制保持 hidden 直到客户端就绪.
+/// 阅读页次级动作组 (桌面栏与窄屏"更多"菜单同一顺序): 书桌 / 搜索 / 下载 /
+/// 复制链接. 下载与搜索无 JS 可用; 书桌与复制保持 hidden 直到客户端就绪.
 fn reading_actions(slot: &str, encoded: &str, options: ListingOptions) -> Markup {
     html! {
-        (reading_tree_button(slot))
+        (reading_desk_button(slot))
         (reading_search(slot, options))
         (reading_download_link(slot, encoded, options))
         (reading_copy_button(slot))
@@ -1189,10 +1178,10 @@ fn reading_feedback() -> Markup {
 }
 
 /// 独立阅读页导航 (Q1–Q13): 一条 sticky 紧凑栏 — 左"所在目录", 中部面包屑 +
-/// 实际文件名, 右次级动作 (文件树/搜索/下载/复制链接); 窄屏只留 所在目录 +
+/// 实际文件名, 右次级动作 (书桌/搜索/下载/复制链接); 窄屏只留 所在目录 +
 /// 文件名 + 更多. 所有 href 只用 canonical encoded identity, 显示只用其逐段
 /// 解码 + 显示 codec; identity 缺失或非法时 fail-closed — 只留身份无关的搜索
-/// 入口, 不生成任何路径/下载/树/复制控件 (绝不从标题重建路径).
+/// 入口, 不生成任何路径/下载/书桌/复制控件 (绝不从标题重建路径).
 fn reading_nav(encoded_path: Option<&str>, options: ListingOptions) -> Markup {
     let view = encoded_path.and_then(reading_path_view);
     let bar = match encoded_path.zip(view.as_ref()) {
@@ -1222,8 +1211,7 @@ fn reading_nav(encoded_path: Option<&str>, options: ListingOptions) -> Markup {
 /// 文档/代码页面骨架 (独立阅读表面): 自组 `<!DOCTYPE>` / head / title / body.
 /// body 已由调用方转义, 以 PreEscaped 原样嵌入, 并经 `doc_fragment` 包装
 /// (恰好一次). 阅读表面不复用浏览工具区: [`reading_nav`] 只输出定位与文件动作,
-/// 浏览工具区仅作为惰性 `<template id="cb-browse-topbar">` 存在 (客户端进入树
-/// 视图前克隆). identity 由 routes 提供 (绝不从显示标题重建), 为 None 时
+/// identity 由 routes 提供 (绝不从显示标题重建), 为 None 时
 /// fail-closed. no native token.
 pub fn doc_page(
     title: &str,
@@ -1240,7 +1228,7 @@ pub fn doc_page(
                 title { (title) }
                 // KaTeX 数学排版 (服务端渲染输出的 .katex 结构依赖此样式表与字体)
                 link rel="stylesheet" href="/__/static/katex/katex.min.css";
-                // 文档/代码/Office 页是树模式外壳宿主 (渐进增强; defer)
+                // 文档/代码/Office 页是独立阅读页 (渐进增强; defer)
                 script src="/__/static/js/chapbook-browser.js" defer {}
             }
             body class="cb-doc-page"
@@ -1250,12 +1238,6 @@ pub fn doc_page(
                 data-native-path-encoded=[encoded_path]
                 data-kind="file" {
                 (reading_nav(encoded_path, options))
-                // 浏览工具区 (仅目录/搜索完整页常驻): 惰性 template, 内容与目录页
-                // 同一 [`topbar`] helper 输出. 客户端进树前克隆为真实工具区 —
-                // 初始阅读 DOM 里没有任何活的浏览控件 (树/网格/隐藏项/排序).
-                template id="cb-browse-topbar" {
-                    (topbar(None, options, &browse_href(None, options)))
-                }
                 (maud::PreEscaped(doc_fragment(body)))
             }
         }
@@ -1611,7 +1593,7 @@ mod tests {
             assert!(!page.contains("cb-reading-crumbs"), "{page}");
             assert!(!page.contains("根目录"), "{page}");
             assert!(!page.contains("?download=1"), "{page}");
-            assert!(!page.contains("data-cb-reading-tree"), "{page}");
+            assert!(!page.contains("data-cb-reading-desk"), "{page}");
         }
     }
 

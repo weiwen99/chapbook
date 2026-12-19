@@ -2,6 +2,8 @@
 
 **Status**: accepted（更新 [0001](0001-tree-mode-client-shell.md) 的默认布局）
 
+树视图相关决定由 [0004](0004-retire-tree-view.md) 取代，其他约定保留。
+
 ## Context
 
 阅读文件时，用户还要扫读同一目录的新文件。展开树和换整页都会改变当前的浏览或阅读位置。

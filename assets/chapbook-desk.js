@@ -17,7 +17,7 @@ function installDesk(api) {
           <button id="desk-clear">清除新增标记</button>
           <button id="desk-hidden">显示隐藏项</button>
           <form action="/__/search"><input type="search" name="q" aria-label="搜索所有目录" placeholder="搜索所有目录"><button>搜索</button></form>
-          <div class="desk-views">切换到 <button data-view="list">列表</button><button data-view="grid">网格</button><button data-view="tree">文件树</button></div>
+          <div class="desk-views">切换到 <button data-view="list">列表</button><button data-view="grid">网格</button></div>
         </div>
         <div id="desk-method" hidden>
           <button id="desk-return">‹ 新增文件的查看方式</button>
@@ -424,7 +424,7 @@ function installDesk(api) {
     showReader(false);
   }
 
-  async function readFile(path, entry, asSource = false) {
+  async function readFile(path, entry, asSource = false, scroll, hash) {
     if (!path || !api.isValidEncodedPath(path)) return;
     preview?.abort();
     const owner = new AbortController();
@@ -487,7 +487,7 @@ function installDesk(api) {
       }
       content.replaceChildren(wrapper);
       if (!api.wrapperIsPlaceholder(wrapper)) {
-        const paper = api.enhancePaper(wrapper, path, content);
+        const paper = api.enhancePaper(wrapper, path, content, scroll, hash);
         const toc = wrapper.querySelector('.cb-doc-toc nav');
         const media = matchMedia('(min-width: 75rem)');
         let spy;
@@ -530,12 +530,13 @@ function installDesk(api) {
 
   function historyRestore() {
     const snapshot = api.readSnapshot();
-    if (!snapshot || snapshot.view !== 'desk' || !api.snapshotMatchesLocation(snapshot)) {
+    if (!snapshot || snapshot.view !== 'desk') {
       location.reload();
       return;
     }
     const prior = { path: state.path, opened: state.opened };
     api.applySnapshot(snapshot);
+    if (snapshot.legacy) api.replaceCurrentEntry();
     if (state.path !== prior.path) navigate(state.path, state.selected, true);
     else {
       controls();
@@ -635,7 +636,7 @@ function installDesk(api) {
   installScrollThumb(content, 0);
   menu(false);
   controls();
-  if (state.opened) readFile(state.opened);
+  if (state.opened) readFile(state.opened, null, false, api.initialScroll, location.hash);
   else empty();
   restore = { locate: state.selected };
   refresh();
@@ -661,15 +662,15 @@ function installDeskDivider(desk, split, api) {
     split.setAttribute('aria-valuemax', String(max));
   }
   split.onpointerdown = event => {
-    if (!api.canStartTreeResize(event, pointer)) return;
+    if (!api.canStartDeskResize(event, pointer)) return;
     pointer = event.pointerId;
     split.setPointerCapture(pointer);
   };
   split.onpointermove = event => {
-    if (api.ownsTreeResize(event, pointer)) apply(event.clientX, false);
+    if (api.ownsDeskResize(event, pointer)) apply(event.clientX, false);
   };
   split.onpointerup = event => {
-    if (!api.ownsTreeResize(event, pointer)) return;
+    if (!api.ownsDeskResize(event, pointer)) return;
     pointer = null;
     apply(event.clientX, true);
   };

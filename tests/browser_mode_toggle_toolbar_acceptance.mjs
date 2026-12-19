@@ -9,21 +9,7 @@
 //
 // Chrome 定位: $CHROME_BIN 优先, 其次 ms-playwright / Chrome-for-Testing 已知
 // 路径 (macOS 与 Linux) 与系统常见位置.
-//
-// 场景:
-//   T1 目录列表默认: 统一顶栏 (搜索表单 + tree/list/grid 图标组 + 隐藏开关 +
-//       12 项排序入口), 页面语义元数据; 旧模式按钮/工具栏行已删除
-//   T2 视图切换: 浏览->树同一位置 replace (无重载); 树->网格整页补能力
-//       handoff (URL/历史项不变); 工具区在树模式仍位于树之上
-//   T3 v 键循环 list->grid->tree->list; 搜索框聚焦/修饰键组合时 v 不切换视图
-//   T4 隐藏开关: 同历史项内更新规则/URL/偏好; 活动文档保持同一 DOM, 零导航/
-//       零 fragment 重取
-//   T5 排序入口: Size:Desc 同历史项内生效 (URL/history/偏好/顺序/当前项一致)
-//   T5b 已打开文档 × 列表/网格 × 排序/隐藏: 列表原地更新, 活动文档不重转换
-//   T6 独立阅读导航: 按保存视图回所在目录仅定位; 隐藏过滤不变; 进树可后退恢复阅读位置
-//   T7 搜索页: 树视图右侧安全搜索片段; 换视图/补能力保留 q/sort/hidden 与历史
-//   T8 无 JS: 隐藏/排序链接与真实表单提交跨导航保留必要字段
-//
+// 目录、显示规则、历史升级、独立阅读、搜索、无脚本与宽屏排版。
 //   T9 4K 书桌与独立阅读页: Markdown/Org 正文、排版、目录、滚动与拖动
 //
 // 本脚本显式禁用 BackForwardCache (--disable-features) 以隔离确定性场景;
@@ -663,18 +649,6 @@ function waitForLoad(page, timeoutMs = 15000) {
   });
 }
 
-// 点击视图图标进入树视图并等待根列表落地 (同一位置 replace, 不整页重载).
-async function enterTreeView(page, waitMs = 400) {
-  if (!(await page.evaluate("document.body.classList.contains('cb-tree-mode')"))) {
-    await page.click('[data-cb-view="tree"]');
-  }
-  await waitFor(
-    () => page.evaluate("!!document.querySelector('ul#cb-tree-root > li.cb-tree-node')"),
-    'tree root attached'
-  );
-  await sleep(waitMs);
-}
-
 async function pressKey(page, key, code, vk, text) {
   const keyDown = {
     type: 'keyDown',
@@ -855,22 +829,129 @@ await runScenario('Desk: reading parent, sandboxed HTML and PDF entry', async ()
   rmSync(join(fixture, 'adir', 'notes.pdf'));
 });
 
-await runScenario('Tree: storage denied and TOC breakpoint', async () => {
+await runScenario('Legacy directory history survives reload and hard reload without changing another tab’s choice', async () => {
+  const { page, pageErrors } = await fresh(1280, 800, true);
+  await page.goto(BASE + '/adir/grand?sort=Size:Desc&hidden=1');
+  const before = await page.evaluate(`(() => {
+    localStorage.setItem('cb-browse-view','grid');
+    history.replaceState({cb:{...history.state.cb,view:'tree',selected:'adir/grand/leaf.md'}},'');
+    return {length:history.length,url:location.href};
+  })()`);
+  for (const ignoreCache of [false, true]) {
+    const load = waitForLoad(page);
+    await page.send('Page.reload', { ignoreCache });
+    await load;
+    await waitFor(() => page.evaluate(`!!document.querySelector('.desk-target[title="leaf.md"],#cb-tree-nav')`), 'restored');
+    const ok = await page.evaluate(`history.state.cb.view === 'desk' && history.state.cb.opened === null &&
+      document.querySelector('.desk-target')?.title === 'leaf.md' && !!document.querySelector('.desk-empty') &&
+      document.querySelector('#desk-sort').value === 'Size:Desc' &&
+      document.querySelector('#desk-hidden').getAttribute('aria-pressed') === 'true' &&
+      !document.querySelector('#cb-tree-nav,meta[name="cb-native-open-token"],[data-cb-action="native"]') &&
+      localStorage.getItem('cb-browse-view') === 'grid' && history.length === ${before.length} &&
+      location.href === ${JSON.stringify(before.url)}`);
+    if (!ok || pageErrors.length) throw Error('legacy directory did not become a single-layer desk: ' + pageErrors);
+  }
+  rec('Legacy directory: selected only, rules and preferences independent', true, before.url);
+});
+
+await runScenario('Legacy reading item reopens the encoded file, not a directory request', async () => {
   const { page, pageErrors } = await fresh();
-  await page.evaluate(`Object.defineProperty(window, 'localStorage', {
+  const name = 'en + #%.md';
+  const path = 'adir/en%20%2B%20%23%25.md';
+  writeFileSync(join(fixture, 'adir', name), '# Original\n\nEncoded identity.\n');
+  await page.goto(BASE + '/' + path + '?sort=Size:Desc&hidden=1#original');
+  const before = await page.evaluate(`(() => {
+    history.replaceState({cb:{...history.state.cb, view:'tree', scroll:null, selected:'a.md'}},'');
+    return history.length;
+  })()`);
+  await page.send('Page.reload');
+  await waitFor(() => page.evaluate(`location.pathname === '/adir' && history.state.cb.view === 'desk' &&
+    document.querySelector('.desk-content')?.textContent.includes('Encoded identity.')`), 'upgraded file');
+  const ok = await page.evaluate(`history.length === ${before} && history.state.cb.opened === '${path}' &&
+    history.state.cb.selected === '${path}' && location.hash === '#original' &&
+    history.state.cb.sort === 'Size:Desc' && history.state.cb.hidden === 1 &&
+    localStorage.getItem('cb-browse-view') === 'list' && !document.querySelector('meta[name="cb-native-open-token"]') &&
+    performance.getEntriesByType('resource').every(e=>!e.name.includes('/__/tree/${path}'))`);
+  rec('Legacy reading restores the original file', ok && !pageErrors.length, pageErrors);
+});
+
+await runScenario('Desk popstate and persisted pageshow normalize only the current entry', async () => {
+  const { page, pageErrors } = await fresh(1280, 800, true);
+  const len = await page.evaluate(`(() => {
+    history.replaceState({cb:{...history.state.cb,view:'tree',selected:'adir',opened:'adir',openedKind:'directory'}},'');
+    return history.length;
+  })()`);
+  await page.click('.desk-row[title="a.md"]');
+  await waitFor(() => page.evaluate(`!!document.querySelector('.desk-content .cb-paper')`), 'a.md');
+  await page.evaluate('history.back()');
+  await waitFor(() => page.evaluate(`history.state.cb.view === 'desk' && history.state.cb.opened === null &&
+    !!document.querySelector('.desk-empty .desk-target[title="adir"]')`), 'directory is not an opened file');
+  await page.evaluate('history.forward()');
+  await waitFor(() => page.evaluate(`!!document.querySelector('.desk-content .cb-paper')`), 'forward file');
+  const ok = await page.evaluate(`(() => {
+    const paper = document.querySelector('.desk-content .cb-paper');
+    history.replaceState({cb:{...history.state.cb,view:'tree',selected:'adir',token:'untrusted'}},'');
+    dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+    return history.length === ${len + 1} && history.state.cb.view === 'desk' && !('token' in history.state.cb) &&
+      history.state.cb.opened === 'a.md' && history.state.cb.selected === 'adir' && paper.isConnected &&
+      !document.querySelector('[data-cb-action="native"],#cb-tree-nav');
+  })()`);
+  rec('Desk history with independent selection and open file', ok && !pageErrors.length, pageErrors);
+});
+
+await runScenario('Mismatched or malformed snapshots cannot redirect a trusted page', async () => {
+  const { page, pageErrors } = await fresh();
+  for (const extra of [{ path:'adir' }, { opened:'//invalid',openedKind:'reading' },
+    { opened:'bad%2Fname',openedKind:'reading' }, { surface:'reading' }, { v:2 }]) {
+    await page.evaluate(`history.replaceState({cb:{...history.state.cb,view:'tree',...${JSON.stringify(extra)}}},'')`);
+    const loaded = waitForLoad(page);
+    await page.send('Page.reload');
+    await loaded;
+    if (!await page.evaluate(`history.state.cb.view === 'list' && location.pathname === '/' &&
+      history.state.cb.opened === null && localStorage.getItem('cb-browse-view') === 'list'`)) throw Error('bad history restored');
+  }
+  rec('Invalid legacy snapshots ignored', !pageErrors.length, pageErrors);
+});
+
+await runScenario('Legacy view preferences are read-only, new keys win', async () => {
+  const { page, pageErrors } = await fresh(1280, 800, true);
+  for (const [view, mode, legacy, expected] of [
+    ['tree', null, 'grid', 'desk'], [null, 'tree', 'grid', 'desk'],
+    ['grid', 'tree', 'list', 'grid'], ['list', 'tree', null, 'list'],
+    [null, 'dir', 'grid', 'grid'], ['bad', null, 'list', 'list'],
+  ]) {
+    const prefs = await page.evaluate(`(() => {
+      const keys = ['cb-browse-view','cb-mode','cb-view'];
+      ${JSON.stringify([view,mode,legacy])}.forEach((v,i) => v === null ? localStorage.removeItem(keys[i]) : localStorage.setItem(keys[i],v));
+      return JSON.stringify(localStorage);
+    })()`);
+    await page.goto(BASE + '/adir?case=' + encodeURIComponent(prefs));
+    await waitFor(() => page.evaluate(`history.state?.cb.view === '${expected}' &&
+      !!document.querySelector('${expected === 'desk' ? '.desk-row' : '#cb-view-' + expected + ':not([hidden])'}')`), 'cold ' + expected);
+    if (await page.evaluate('JSON.stringify(localStorage)') !== prefs) throw Error('cold load rewrote preferences');
+  }
+  rec('legacy preference precedence', !pageErrors.length, pageErrors);
+});
+
+await runScenario('Desk: storage denied and TOC breakpoint', async () => {
+  const { page, pageErrors } = await fresh(1280, 800, true);
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(window, 'localStorage', {
     get() { throw new DOMException('denied', 'SecurityError'); }
-  }); true`);
-  await enterTreeView(page);
-  await page.click('.cb-tree-node[data-native-path-encoded="a.md"] .cb-tree-row');
-  await waitFor(() => page.evaluate(`!!document.querySelector('.cb-pane .cb-paper') &&
-    history.state.cb.selected === 'a.md'`), 'tree selection without storage');
+  })` });
+  await page.goto(BASE + '/?hidden=0');
+  await waitFor(() => page.evaluate(`!!document.querySelector('.desk-row[title="a.md"]')`), 'desk without storage');
+  await page.click('.desk-row[title="a.md"]');
+  await waitFor(() => page.evaluate(`!!document.querySelector('.desk-content .cb-paper') &&
+    history.state.cb.selected === 'a.md'`), 'desk selection without storage');
   for (const width of [1100, 1280]) {
     await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, mobile: false, deviceScaleFactor: 1 });
     await sleep(100);
   }
-  await page.click('.cb-tree-collapse');
-  await waitFor(() => page.evaluate(`document.body.classList.contains('cb-tree-collapsed')`), 'tree collapse without storage');
-  rec('Tree: storage denied and TOC breakpoint', pageErrors.length === 0, JSON.stringify(pageErrors));
+  await page.click("#desk-more");
+  await page.click('#desk-hidden');
+  await waitFor(() => page.evaluate(`!!document.querySelector('.desk-row[title=".hidden.txt"]') &&
+    history.state.cb.hidden === 1 && !!document.querySelector('.desk-content .cb-paper')`), 'rules without storage');
+  rec('Desk: storage denied and TOC breakpoint', pageErrors.length === 0, JSON.stringify(pageErrors));
 });
 
 await runScenario('T1 list chosen from desk: default sort and visibility without writing rules', async () => {
@@ -881,9 +962,8 @@ await runScenario('T1 list chosen from desk: default sort and visibility without
     s.sort === 'Name:Asc' &&
     s.hiddenRule === '0' &&
     s.views.list.pressed === 'true' &&
-    s.views.tree.pressed === 'false' &&
+    !s.views.tree &&
     s.views.grid.pressed === 'false' &&
-    s.views.tree.disabled !== 'true' &&
     s.views.grid.disabled !== 'true' &&
     s.hidden &&
     s.hidden.pressed === 'false' &&
@@ -902,70 +982,29 @@ await runScenario('T1 list chosen from desk: default sort and visibility without
   );
 });
 
-/* =====================================================================
- * T2 视图切换: 浏览->树是同一位置 replace (无重载); 树->网格是整页补能力
- *    handoff (URL/历史项不变, 真实重载); 工具区在树模式仍可见于树/网格之上;
- *    list<->grid 同一位置 replace.
- * ===================================================================== */
-await runScenario('T2 view switch: browse->tree replace without reload; tree->grid full-page handoff keeps URL/history; toolbar above tree shell', async () => {
+
+await runScenario('T2 list to desk to grid: replace in place, trusted reload on exit', async () => {
   const { page, pageErrors } = await fresh();
-  await page.goto(BASE + '/?sort=Name:Asc&hidden=0');
   const before = await uiState(page);
-  await page.evaluate("window.__docMarker = 'T2'");
-  await enterTreeView(page);
-  const tree = await uiState(page);
-  const layout = await page.evaluate(
-    '(() => { const bar = document.querySelector("header.cb-topbar"); const nav = document.getElementById("cb-tree-nav"); const b = bar.getBoundingClientRect(); const n = nav.getBoundingClientRect(); return { barVisible: getComputedStyle(bar).display !== "none", barBottom: Math.round(b.bottom), navTop: Math.round(n.top) }; })()'
-  );
-  // 树 -> 网格: 整页 handoff (replace 当前历史项 + reload, 不新增历史)
+  await page.click('.cb-desk-link');
+  await waitFor(() => page.evaluate(`!!document.querySelector('.desk-row')`), 'desk switch');
+  const desk = await uiState(page);
+  const absent = await page.evaluate(`!document.querySelector('[data-view="tree"],#cb-tree-nav,meta[name="cb-native-open-token"]')`);
+  await page.click('#desk-more');
   const loaded = waitForLoad(page);
-  await page.click('[data-cb-view="grid"]');
+  await page.click('[data-view="grid"]');
   await loaded;
-  await sleep(300);
   const grid = await uiState(page);
-  const gridSections = await page.evaluate(
-    '(() => { const g = document.getElementById("cb-view-grid"); const l = document.getElementById("cb-view-list"); const t = document.getElementById("cb-tree-nav"); return { grid: g ? !g.hidden : false, list: l ? l.hidden : null, tree: !!t }; })()'
-  );
-  // 网格 -> 列表: 同一位置 replace (无 reload, 标记保留)
-  await page.evaluate("window.__docMarker = 'T2b'");
+  await page.evaluate("window.__docMarker = 'T2'");
   await page.click('[data-cb-view="list"]');
-  await sleep(300);
   const list = await uiState(page);
-  const ok =
-    tree.treeMode &&
-    tree.views.tree.pressed === 'true' &&
-    tree.views.list.pressed === 'false' &&
-    tree.marker === 'T2' &&
-    tree.search === before.search &&
-    layout.barVisible &&
-    layout.barBottom <= layout.navTop &&
-    grid.marker === null &&
-    grid.treeMode === false &&
-    grid.views.grid.pressed === 'true' &&
-    grid.path === '/' &&
-    grid.search === before.search &&
-    grid.len === tree.len &&
-    gridSections.grid &&
-    gridSections.list === true &&
-    gridSections.tree === false &&
-    list.marker === 'T2b' &&
-    list.treeMode === false &&
-    list.views.list.pressed === 'true' &&
-    list.search === before.search &&
-    list.len === grid.len &&
-    pageErrors.length === 0;
-  rec(
-    'T2 view switch: browse->tree replace without reload; tree->grid full-page handoff keeps URL/history; toolbar above tree shell',
-    ok,
-    JSON.stringify({ before, tree, layout, grid, gridSections, list, errors: pageErrors })
-  );
+  rec('T2 list to desk to grid to list', absent && desk.viewPref === 'desk' && grid.views.grid.pressed === 'true' &&
+    list.marker === 'T2' && list.views.list.pressed === 'true' && [desk, grid, list].every(s =>
+      s.len === before.len && s.path === before.path && s.search === before.search && !s.treeMode) && !pageErrors.length,
+    JSON.stringify({ before, desk, grid, list, pageErrors }));
 });
 
-/* =====================================================================
- * T3 v 键循环 list->grid->tree->list (树->列表整页 handoff); 搜索框聚焦或
- *    修饰键组合时 v 原样输入/不切换视图.
- * ===================================================================== */
-await runScenario('T3 v cycles list->grid->tree->list; editable focus keeps literal v', async () => {
+await runScenario('T3 v cycles list->grid->list; editable focus keeps literal v', async () => {
   const { page, pageErrors } = await fresh();
   await page.goto(BASE + '/?sort=Name:Asc&hidden=0');
   await page.evaluate("window.__docMarker = 'T3'");
@@ -973,13 +1012,6 @@ await runScenario('T3 v cycles list->grid->tree->list; editable focus keeps lite
   await sleep(250);
   const grid = await uiState(page);
   await pressKey(page, 'v', 'KeyV', 86);
-  await waitFor(() => page.evaluate("document.body.classList.contains('cb-tree-mode')"), 'tree via v');
-  await sleep(250);
-  const tree = await uiState(page);
-  const loaded = waitForLoad(page);
-  await pressKey(page, 'v', 'KeyV', 86);
-  await loaded;
-  await sleep(300);
   const list = await uiState(page);
   // 整页 handoff 后先等 JS 初始化完成 (hidden 开关 href 被规范化成根相对
   // 路径是初始化已执行的标志), 否则按键守卫可能尚未安装而空过.
@@ -1021,10 +1053,7 @@ await runScenario('T3 v cycles list->grid->tree->list; editable focus keeps lite
     grid.views.grid.pressed === 'true' &&
     grid.marker === 'T3' &&
     grid.treeMode === false &&
-    tree.treeMode &&
-    tree.views.tree.pressed === 'true' &&
-    tree.marker === 'T3' &&
-    list.marker === null &&
+    list.marker === 'T3' &&
     list.treeMode === false &&
     list.views.list.pressed === 'true' &&
     editable.value === 'v' &&
@@ -1036,9 +1065,9 @@ await runScenario('T3 v cycles list->grid->tree->list; editable focus keeps lite
     modifier.views.grid.pressed === 'false' &&
     pageErrors.length === 0;
   rec(
-    'T3 v cycles list->grid->tree->list; editable focus keeps literal v',
+    'T3 v cycles list->grid->list; editable focus keeps literal v',
     ok,
-    JSON.stringify({ grid, tree, list, editable, modifier, errors: pageErrors })
+    JSON.stringify({ grid, list, editable, modifier, errors: pageErrors })
   );
 });
 
@@ -1124,7 +1153,7 @@ await runScenario('T5 keyboard sort: Size:Desc updates URL/history/pref/order in
   await page.goto(BASE + '/?sort=Name:Asc&hidden=0');
   const before = await uiState(page);
   await page.click('#cb-search-q');
-  for (let i = 0; i < 6; i++) await pressKey(page, 'Tab', 'Tab', 9);
+  for (let i = 0; i < 5; i++) await pressKey(page, 'Tab', 'Tab', 9);
   await waitFor(() => page.evaluate("document.activeElement.matches('summary[data-cb-sort-summary]')"), 'sort summary keyboard focus');
   await pressKey(page, 'Enter', 'Enter', 13, '\r');
   await waitFor(() => page.evaluate("document.querySelector('details.cb-sort').open"), 'sort menu keyboard open');
@@ -1264,9 +1293,9 @@ await runScenario('T5b opened document: sort and hidden changes update listing i
 
 /* =====================================================================
  * T6 阅读导航: 返回所在目录只定位, 沿用保存视图与当前规则;
- *    隐藏目标不强行显示; 阅读 -> 树新增历史并恢复原阅读位置.
+ *    隐藏目标不强行显示; 阅读 -> 书桌新增历史并恢复原阅读位置.
  * ===================================================================== */
-for (const view of ['list', 'grid', 'tree']) {
+for (const view of ['list', 'grid', 'desk']) {
   await runScenario(`T6 reading parent: ${view} preference, locate without opening or changing preferences`, async () => {
     const { page, pageErrors } = await fresh();
     await page.evaluate(`(() => {
@@ -1276,7 +1305,7 @@ for (const view of ['list', 'grid', 'tree']) {
     })()`);
     await page.goto(BASE + '/adir/reading.md?sort=Size:Desc&hidden=0');
     await waitFor(() => page.evaluate(
-      "!!document.querySelector('[data-cb-reading-tree]:not([hidden])')"
+      "!!document.querySelector('[data-cb-reading-desk]:not([hidden])')"
     ), 'reading navigation ready');
     const reading = await page.evaluate(`(() => {
       const nav = document.querySelector('.cb-reading-nav');
@@ -1290,18 +1319,17 @@ for (const view of ['list', 'grid', 'tree']) {
     await page.click('[data-cb-reading-parent]');
     await loaded;
     await waitFor(() => page.evaluate(`(() => {
-      const selected = document.querySelector('[data-native-path-encoded="adir/reading.md"].cb-selected');
+      const selected = document.querySelector('[data-native-path-encoded="adir/reading.md"]:is(.cb-selected,.desk-target)');
       return location.pathname === '/adir' && !!selected && selected.getClientRects().length > 0;
     })()`), 'file located in parent');
     const destination = await page.evaluate(`(() => {
       const preview = document.getElementById('cb-preview');
-      const pane = document.querySelector('.cb-pane');
       return {
         view: history.state.cb.view,
         sort: new URL(location.href).searchParams.get('sort'),
         hidden: new URL(location.href).searchParams.get('hidden'),
         previewOpen: !!preview && !preview.hidden,
-        directoryPane: !pane || !!pane.querySelector('.cb-dir-fragment'),
+        directoryPane: !document.querySelector('.desk-content .cb-doc'),
         opened: history.state.cb.opened,
         viewPref: localStorage.getItem('cb-browse-view'),
         sortPref: localStorage.getItem('cb-sort'),
@@ -1320,31 +1348,28 @@ for (const view of ['list', 'grid', 'tree']) {
 
 for (const entry of [
   { path: '.hidden.txt', parent: '/', view: 'list' },
-  { path: '.hiddendir/secret.md', parent: '/.hiddendir', view: 'tree' },
+  { path: '.hiddendir/secret.md', parent: '/.hiddendir', view: 'desk' },
 ]) {
   await runScenario(`T6 hidden reading target: ${entry.path} does not reveal filtered entries`, async () => {
     const { page, pageErrors } = await fresh();
     await page.evaluate(`localStorage.setItem('cb-browse-view', ${JSON.stringify(entry.view)})`);
     await page.goto(BASE + '/' + entry.path + '?sort=Name:Asc&hidden=0');
     await waitFor(() => page.evaluate(
-      "!!document.querySelector('[data-cb-reading-tree]:not([hidden])')"
+      "!!document.querySelector('[data-cb-reading-desk]:not([hidden])')"
     ), 'hidden file reading ready');
     const loaded = waitForLoad(page);
     await page.click('[data-cb-reading-parent]');
     await loaded;
     await waitFor(() => page.evaluate(
-      `location.pathname === ${JSON.stringify(entry.parent)} && !!document.querySelector('[data-cb-view][aria-pressed="true"]')`
+      `location.pathname === ${JSON.stringify(entry.parent)} && !!document.querySelector('[data-cb-view][aria-pressed="true"],.desk-empty')`
     ), 'hidden file parent ready');
-    if (entry.view === 'tree') {
-      await waitFor(() => page.evaluate("!!document.querySelector('.cb-pane .cb-dir-fragment')"), 'hidden parent directory pane');
-    }
     const result = await page.evaluate(`(() => ({
       hidden: new URL(location.href).searchParams.get('hidden'),
       hiddenPref: localStorage.getItem('cb-hidden'),
       opened: history.state.cb.opened,
       previewOpen: !!document.querySelector('#cb-preview:not([hidden])'),
       exposed: !!document.querySelector(
-        '#cb-view-list [data-native-path-encoded=".hidden.txt"], #cb-tree-root [data-native-path-encoded=".hiddendir"]'
+        '#cb-view-list [data-native-path-encoded=".hidden.txt"], .desk-list [data-native-path-encoded=".hiddendir"]'
       )
     }))()`);
     rec(`T6 hidden reading target: ${entry.path} does not reveal filtered entries`,
@@ -1354,11 +1379,11 @@ for (const entry of [
   });
 }
 
-await runScenario('T6 reading to tree: one new history entry, back restores actual reading position, forward restores tree', async () => {
+await runScenario('T6 reading to desk: one new history entry, back restores actual reading position, forward restores desk', async () => {
   const { page, pageErrors } = await fresh();
   await page.goto(BASE + '/adir/reading.md?sort=Name:Asc&hidden=0#section-20');
   await waitFor(() => page.evaluate(
-    "!!document.querySelector('[data-cb-reading-tree]:not([hidden])')"
+    "!!document.querySelector('[data-cb-reading-desk]:not([hidden])')"
   ), 'long reading page ready');
   await page.waitLoad();
   // 浏览器可能在首帧调整滚动锚定；记录布局落定后的实际位置，而非指令坐标。
@@ -1368,15 +1393,15 @@ await runScenario('T6 reading to tree: one new history entry, back restores actu
       resolve({ length: history.length, y: scrollY, hash: location.hash });
     }));
   })`);
-  await page.click('.cb-reading-desktop [data-cb-reading-tree]');
+  await page.click('.cb-reading-desktop [data-cb-reading-desk]');
   await waitFor(() => page.evaluate(
-    "document.body.classList.contains('cb-tree-mode') && !!document.querySelector('.cb-pane #section-20')"
-  ), 'current document in tree');
-  const tree = await page.evaluate(`(() => ({
+    "location.pathname === '/adir' && history.state.cb.opened === 'adir/reading.md' && !!document.querySelector('.desk-content #section-20')"
+  ), 'current document in desk');
+  const desk = await page.evaluate(`(() => ({
     length: history.length,
     hash: location.hash,
     viewPref: localStorage.getItem('cb-browse-view'),
-    readingNavVisible: document.querySelector('.cb-reading-nav').getClientRects().length > 0
+    readingNavVisible: !!document.querySelector('.cb-reading-nav')
   }))()`);
   await page.evaluate('history.back()');
   await waitFor(() => page.evaluate(`(() => {
@@ -1384,6 +1409,7 @@ await runScenario('T6 reading to tree: one new history entry, back restores actu
     return !document.body.classList.contains('cb-tree-mode') && !!nav && nav.getClientRects().length > 0 &&
       Math.abs(scrollY - ${before.y}) < 3;
   })()`), 'back to saved reading position');
+  await sleep(750); // 浏览器的默认平滑滚动可能在 pageshow 之后才启动。
   const back = await page.evaluate(`({
     length: history.length, y: scrollY, hash: location.hash,
     viewPref: localStorage.getItem('cb-browse-view'),
@@ -1391,22 +1417,22 @@ await runScenario('T6 reading to tree: one new history entry, back restores actu
   })`);
   await page.evaluate('history.forward()');
   await waitFor(() => page.evaluate(
-    "document.body.classList.contains('cb-tree-mode') && !!document.querySelector('.cb-pane #section-20')"
-  ), 'forward to tree');
+    "location.pathname === '/adir' && history.state.cb.opened === 'adir/reading.md' && !!document.querySelector('.desk-content #section-20')"
+  ), 'forward to desk');
   const forward = await page.evaluate('({ length: history.length, hash: location.hash })');
-  rec('T6 reading to tree: one new history entry, back restores actual reading position, forward restores tree',
-    tree.length === before.length + 1 && !tree.readingNavVisible && tree.viewPref === 'tree' &&
-    back.length === tree.length && back.viewPref === 'tree' && back.sortPref === null && back.hiddenPref === null &&
-    forward.length === tree.length && tree.hash === before.hash && back.hash === before.hash && forward.hash === before.hash &&
+  rec('T6 reading to desk: one new history entry, back restores actual reading position, forward restores desk',
+    desk.length === before.length + 1 && !desk.readingNavVisible && desk.viewPref === 'desk' &&
+    Math.abs(back.y - before.y) < 3 && back.length === desk.length && back.viewPref === 'desk' && back.sortPref === null && back.hiddenPref === null &&
+    forward.length === desk.length && desk.hash === before.hash && back.hash === before.hash && forward.hash === before.hash &&
     pageErrors.length === 0,
-    JSON.stringify({ before, tree, back, forward, errors: pageErrors }));
+    JSON.stringify({ before, desk, back, forward, errors: pageErrors }));
 });
 
 await runScenario('T6 mobile search: slash opens its containing menu, Escape returns focus, submit preserves rules', async () => {
   const { page, pageErrors } = await fresh(390, 844);
   await page.goto(BASE + '/a.md?sort=Size:Desc&hidden=1');
   await waitFor(() => page.evaluate(
-    "!!document.querySelector('[data-cb-reading-tree]:not([hidden])')"
+    "!!document.querySelector('[data-cb-reading-desk]:not([hidden])')"
   ), 'mobile reader ready');
   await pressKey(page, '/', 'Slash', 191, '/');
   await waitFor(() => page.evaluate(`(() => {
@@ -1438,58 +1464,27 @@ await runScenario('T6 mobile search: slash opens its containing menu, Escape ret
     JSON.stringify({ result, errors: pageErrors }));
 });
 
-/* =====================================================================
- * T7 搜索页: 换视图保留 q/sort/hidden; 树视图右侧是安全搜索片段 (无 token);
- *    树->网格整页 handoff 保持 URL 与历史项数.
- * ===================================================================== */
-await runScenario('T7 search page: tree pane shows safe fragment, view handoff keeps q/sort/hidden and history', async () => {
+
+await runScenario('T7 old search keeps query, rules, selection and result navigation', async () => {
   const { page, pageErrors } = await fresh();
-  await page.goto(BASE + '/__/search?q=leaf&sort=Name:Asc&hidden=0');
+  await page.goto(BASE + '/__/search?q=leaf&sort=Size:Desc&hidden=1');
   const before = await uiState(page);
-  const rowsBefore = await page.evaluate("document.querySelectorAll('tr.cb-row[data-browser-entry]').length");
-  await page.click('tr.cb-row[data-native-path-encoded="leaf.md"] [data-cb-action="preview"]');
-  await waitFor(
-    () => page.evaluate("!!document.querySelector('#cb-preview:not([hidden]) [data-native-path-encoded=\"leaf.md\"]')"),
-    'search document preview'
-  );
-  await page.evaluate("window.__docMarker = 'T7'");
-  await page.click('[data-cb-view="tree"]');
-  await waitFor(() => page.evaluate("!!document.querySelector('.cb-search-fragment')"), 'search fragment in pane');
-  await sleep(250);
-  const tree = await uiState(page);
-  const frag = await page.evaluate(
-    "(() => { const f = document.querySelector('.cb-search-fragment'); return { query: f.getAttribute('data-cb-query'), surface: f.getAttribute('data-cb-surface'), sort: f.getAttribute('data-cb-sort'), hidden: f.getAttribute('data-cb-hidden'), token: !!f.querySelector('meta[name=cb-native-open-token]') }; })()"
-  );
-  const loaded = waitForLoad(page);
-  await page.click('[data-cb-view="grid"]');
-  await loaded;
-  await sleep(300);
-  const grid = await uiState(page);
-  const rowsAfter = await page.evaluate("document.querySelectorAll('tr.cb-row[data-browser-entry]').length");
-  const ok =
-    before.surface === 'search' &&
-    before.query === 'leaf' &&
-    rowsBefore > 0 &&
-    tree.treeMode &&
-    tree.search === before.search &&
-    tree.marker === 'T7' &&
-    frag.query === 'leaf' &&
-    frag.surface === 'search' &&
-    frag.sort === 'Name:Asc' &&
-    frag.hidden === '0' &&
-    !frag.token &&
-    grid.marker === null &&
-    grid.path === '/__/search' &&
-    grid.search === before.search &&
-    grid.views.grid.pressed === 'true' &&
-    grid.len === tree.len &&
-    rowsAfter > 0 &&
-    pageErrors.length === 0;
-  rec(
-    'T7 search page: tree pane shows safe fragment, view handoff keeps q/sort/hidden and history',
-    ok,
-    JSON.stringify({ before, tree, frag, grid, rowsBefore, rowsAfter, errors: pageErrors })
-  );
+  await page.evaluate(`history.replaceState({cb:{...history.state.cb, view:'tree', selected:'leaf.md'}},'')`);
+  const load = waitForLoad(page);
+  await page.send('Page.reload', {ignoreCache:true});
+  await load;
+  const check = `history.state?.cb.view === 'list' && document.querySelector('#cb-search-q')?.value === 'leaf' &&
+    document.querySelectorAll('tr.cb-row[data-browser-entry]').length === 2 &&
+    !!document.querySelector('tr.cb-selected[data-native-path-encoded="leaf.md"]') &&
+    !document.querySelector('[data-cb-view="tree"],#cb-tree-nav,.cb-desk-link')`;
+  await waitFor(() => page.evaluate(check), 'restored search');
+  const after = await uiState(page);
+  await page.click('tr.cb-selected a');
+  await waitFor(() => page.evaluate(`location.pathname === '/leaf.md' && !!document.querySelector('.cb-reading-nav')`), 'result');
+  await page.evaluate('history.back()');
+  await waitFor(() => page.evaluate(check), 'back to search');
+  rec('T7 search result and back', before.len === after.len && after.search === before.search &&
+    after.sort === 'Size:Desc' && after.hiddenRule === '1' && !pageErrors.length, JSON.stringify({ after, pageErrors }));
 });
 
 /* =====================================================================
