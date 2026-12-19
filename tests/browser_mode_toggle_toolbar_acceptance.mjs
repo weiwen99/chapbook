@@ -10,7 +10,6 @@
 // Chrome 定位: $CHROME_BIN 优先, 其次 ms-playwright / Chrome-for-Testing 已知
 // 路径 (macOS 与 Linux) 与系统常见位置.
 // 目录、显示规则、历史升级、独立阅读、搜索、无脚本与宽屏排版。
-//   T9 4K 书桌与独立阅读页: Markdown/Org 正文、排版、目录、滚动与拖动
 //
 // 本脚本显式禁用 BackForwardCache (--disable-features) 以隔离确定性场景;
 // 允许 BFCache 的 persisted pageshow 生命周期在 native-open 验收脚本中验证.
@@ -675,7 +674,7 @@ async function pressKey(page, key, code, vk, text) {
 // 完整 UI/状态快照: 视图按下态、隐藏开关、排序入口、页面语义、URL/历史、偏好.
 const uiState = (page) =>
   page.evaluate(
-    '(() => { const views = {}; document.querySelectorAll("[data-cb-view]").forEach((el) => { views[el.getAttribute("data-cb-view")] = { pressed: el.getAttribute("aria-pressed"), disabled: el.getAttribute("aria-disabled"), label: el.getAttribute("aria-label"), tag: el.tagName }; }); const toggle = document.querySelector("[data-cb-hidden-toggle]"); const sort = document.querySelector("details.cb-sort"); const cur = sort ? sort.querySelector("[data-cb-sort][aria-current=true]") : null; return { path: location.pathname, search: location.search, len: history.length, treeMode: document.body.classList.contains("cb-tree-mode"), views, hidden: toggle ? { tag: toggle.tagName, pressed: toggle.getAttribute("aria-pressed"), disabled: toggle.getAttribute("aria-disabled"), href: toggle.getAttribute("href") } : null, sortDisabled: sort ? sort.getAttribute("aria-disabled") : null, sortCount: sort ? sort.querySelectorAll("[data-cb-sort]").length : -1, sortCurrent: cur ? cur.getAttribute("data-cb-sort") : null, surface: document.body.dataset.cbSurface, sort: document.body.dataset.cbSort, hiddenRule: document.body.dataset.cbHidden, query: document.body.dataset.cbQuery === undefined ? null : document.body.dataset.cbQuery, marker: window.__docMarker === undefined ? null : window.__docMarker, hiddenPref: localStorage.getItem("cb-hidden"), sortPref: localStorage.getItem("cb-sort"), viewPref: localStorage.getItem("cb-browse-view"), legacyMode: localStorage.getItem("cb-mode"), legacyView: localStorage.getItem("cb-view") }; })()'
+    '(() => { const views = {}; document.querySelectorAll("[data-cb-view]").forEach((el) => { views[el.getAttribute("data-cb-view")] = { pressed: el.getAttribute("aria-pressed"), disabled: el.getAttribute("aria-disabled"), label: el.getAttribute("aria-label"), tag: el.tagName }; }); const toggle = document.querySelector("[data-cb-hidden-toggle]"); const sort = document.querySelector("details.cb-sort"); const cur = sort ? sort.querySelector("[data-cb-sort][aria-current=true]") : null; return { path: location.pathname, search: location.search, len: history.length, treeMode: !!document.querySelector("#cb-tree-nav,[data-cb-view=tree],.cb-tree,.cb-tree-resizer"), views, hidden: toggle ? { tag: toggle.tagName, pressed: toggle.getAttribute("aria-pressed"), disabled: toggle.getAttribute("aria-disabled"), href: toggle.getAttribute("href") } : null, sortDisabled: sort ? sort.getAttribute("aria-disabled") : null, sortCount: sort ? sort.querySelectorAll("[data-cb-sort]").length : -1, sortCurrent: cur ? cur.getAttribute("data-cb-sort") : null, surface: document.body.dataset.cbSurface, sort: document.body.dataset.cbSort, hiddenRule: document.body.dataset.cbHidden, query: document.body.dataset.cbQuery === undefined ? null : document.body.dataset.cbQuery, marker: window.__docMarker === undefined ? null : window.__docMarker, hiddenPref: localStorage.getItem("cb-hidden"), sortPref: localStorage.getItem("cb-sort"), viewPref: localStorage.getItem("cb-browse-view"), legacyMode: localStorage.getItem("cb-mode"), legacyView: localStorage.getItem("cb-view") }; })()'
   );
 
 // 行条目顺序 (目录表) — data-native-path-encoded 序列.
@@ -842,13 +841,14 @@ await runScenario('Legacy directory history survives reload and hard reload with
     await page.send('Page.reload', { ignoreCache });
     await load;
     await waitFor(() => page.evaluate(`!!document.querySelector('.desk-target[title="leaf.md"],#cb-tree-nav')`), 'restored');
-    const ok = await page.evaluate(`history.state.cb.view === 'desk' && history.state.cb.opened === null &&
+    const ok = await page.evaluate(`history.state.cb.view === 'desk' && !('token' in history.state.cb) && history.state.cb.opened === null &&
       document.querySelector('.desk-target')?.title === 'leaf.md' && !!document.querySelector('.desk-empty') &&
       document.querySelector('#desk-sort').value === 'Size:Desc' &&
       document.querySelector('#desk-hidden').getAttribute('aria-pressed') === 'true' &&
       !document.querySelector('#cb-tree-nav,meta[name="cb-native-open-token"],[data-cb-action="native"]') &&
       localStorage.getItem('cb-browse-view') === 'grid' && history.length === ${before.length} &&
       location.href === ${JSON.stringify(before.url)}`);
+    if (!ignoreCache) await page.evaluate(`history.replaceState({cb:{...history.state.cb,token:'extra'}},'')`);
     if (!ok || pageErrors.length) throw Error('legacy directory did not become a single-layer desk: ' + pageErrors);
   }
   rec('Legacy directory: selected only, rules and preferences independent', true, before.url);
@@ -1027,7 +1027,7 @@ await runScenario('T3 v cycles list->grid->list; editable focus keeps literal v'
   await pressKey(page, 'v', 'KeyV', 86, 'v');
   await sleep(200);
   const editable = await page.evaluate(
-    '({ value: document.querySelector("#cb-search-q").value, active: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : null, treeMode: document.body.classList.contains("cb-tree-mode"), grid: document.getElementById("cb-view-grid") ? !document.getElementById("cb-view-grid").hidden : null })'
+    '({ value: document.querySelector("#cb-search-q").value, active: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : null, treeMode: !!document.querySelector("#cb-tree-nav,[data-cb-view=tree],.cb-tree,.cb-tree-resizer"), grid: document.getElementById("cb-view-grid") ? !document.getElementById("cb-view-grid").hidden : null })'
   );
   // 修饰键组合 (Ctrl+v) 不触发视图切换 (非可编辑焦点下验证).
   await page.evaluate("document.activeElement.blur(); document.body.focus();");
@@ -1348,9 +1348,9 @@ for (const view of ['list', 'grid', 'desk']) {
 
 for (const entry of [
   { path: '.hidden.txt', parent: '/', view: 'list' },
-  { path: '.hiddendir/secret.md', parent: '/.hiddendir', view: 'desk' },
+  { path: '.hidden.txt', parent: '/', view: 'desk' },
 ]) {
-  await runScenario(`T6 hidden reading target: ${entry.path} does not reveal filtered entries`, async () => {
+  await runScenario(`T6 hidden reading target in ${entry.view}: ${entry.path} does not reveal filtered entries`, async () => {
     const { page, pageErrors } = await fresh();
     await page.evaluate(`localStorage.setItem('cb-browse-view', ${JSON.stringify(entry.view)})`);
     await page.goto(BASE + '/' + entry.path + '?sort=Name:Asc&hidden=0');
@@ -1361,7 +1361,7 @@ for (const entry of [
     await page.click('[data-cb-reading-parent]');
     await loaded;
     await waitFor(() => page.evaluate(
-      `location.pathname === ${JSON.stringify(entry.parent)} && !!document.querySelector('[data-cb-view][aria-pressed="true"],.desk-empty')`
+      `location.pathname === ${JSON.stringify(entry.parent)} && !!document.querySelector('[data-cb-view][aria-pressed="true"],.desk-row[title="a.md"]')`
     ), 'hidden file parent ready');
     const result = await page.evaluate(`(() => ({
       hidden: new URL(location.href).searchParams.get('hidden'),
@@ -1369,10 +1369,10 @@ for (const entry of [
       opened: history.state.cb.opened,
       previewOpen: !!document.querySelector('#cb-preview:not([hidden])'),
       exposed: !!document.querySelector(
-        '#cb-view-list [data-native-path-encoded=".hidden.txt"], .desk-list [data-native-path-encoded=".hiddendir"]'
+        '#cb-view-list [data-native-path-encoded=".hidden.txt"], .desk-list [data-native-path-encoded=".hidden.txt"]'
       )
     }))()`);
-    rec(`T6 hidden reading target: ${entry.path} does not reveal filtered entries`,
+    rec(`T6 hidden reading target in ${entry.view}: ${entry.path} does not reveal filtered entries`,
       result.hidden === '0' && result.hiddenPref === null && result.opened === null &&
       !result.previewOpen && !result.exposed && pageErrors.length === 0,
       JSON.stringify({ result, errors: pageErrors }));
@@ -1409,7 +1409,16 @@ await runScenario('T6 reading to desk: one new history entry, back restores actu
     return !document.body.classList.contains('cb-tree-mode') && !!nav && nav.getClientRects().length > 0 &&
       Math.abs(scrollY - ${before.y}) < 3;
   })()`), 'back to saved reading position');
-  await sleep(750); // 浏览器的默认平滑滚动可能在 pageshow 之后才启动。
+  // pageshow 后 Chromium 可能才开始默认平滑滚动，连续检查落点而非只采第一帧。
+  const stable = await page.evaluate(`new Promise(resolve => {
+    let frames = 0;
+    function check() {
+      if (Math.abs(scrollY - ${before.y}) >= 3) return resolve(false);
+      if (++frames === 12) return resolve(true);
+      requestAnimationFrame(check);
+    }
+    requestAnimationFrame(check);
+  })`);
   const back = await page.evaluate(`({
     length: history.length, y: scrollY, hash: location.hash,
     viewPref: localStorage.getItem('cb-browse-view'),
@@ -1422,7 +1431,7 @@ await runScenario('T6 reading to desk: one new history entry, back restores actu
   const forward = await page.evaluate('({ length: history.length, hash: location.hash })');
   rec('T6 reading to desk: one new history entry, back restores actual reading position, forward restores desk',
     desk.length === before.length + 1 && !desk.readingNavVisible && desk.viewPref === 'desk' &&
-    Math.abs(back.y - before.y) < 3 && back.length === desk.length && back.viewPref === 'desk' && back.sortPref === null && back.hiddenPref === null &&
+    stable && Math.abs(back.y - before.y) < 3 && back.length === desk.length && back.viewPref === 'desk' && back.sortPref === null && back.hiddenPref === null &&
     forward.length === desk.length && desk.hash === before.hash && back.hash === before.hash && forward.hash === before.hash &&
     pageErrors.length === 0,
     JSON.stringify({ before, desk, back, forward, errors: pageErrors }));
@@ -1465,6 +1474,54 @@ await runScenario('T6 mobile search: slash opens its containing menu, Escape ret
 });
 
 
+for (const view of ['list', 'grid']) {
+  await runScenario(`File preview restores in ${view} after reload and back`, async () => {
+    const { page, pageErrors } = await fresh();
+    await page.goto(BASE + '/?sort=Size:Desc&hidden=1');
+    await page.click('tr.cb-row[data-native-path-encoded="a.md"] [data-cb-action="preview"]');
+    const opened = `document.querySelector('#cb-preview:not([hidden]) .cb-doc')?.textContent.includes('page a.')`;
+    await waitFor(() => page.evaluate(opened), 'opened a.md');
+    if (view === 'grid') await page.click('[data-cb-view="grid"]');
+    const len = await page.evaluate(`(() => {
+      localStorage.setItem('cb-browse-view','desk');
+      localStorage.setItem('cb-hidden','0');
+      localStorage.setItem('cb-sort','Name:Asc');
+      return history.length;
+    })()`);
+    const check = `${opened} && history.state.cb.opened === 'a.md' && history.state.cb.view === '${view}' &&
+      history.state.cb.hidden === 1 && history.state.cb.sort === 'Size:Desc' &&
+      localStorage.getItem('cb-browse-view') === 'desk' && localStorage.getItem('cb-hidden') === '0' &&
+      localStorage.getItem('cb-sort') === 'Name:Asc'`;
+    const loaded = waitForLoad(page);
+    await page.send('Page.reload');
+    await loaded;
+    await waitFor(() => page.evaluate(check), 'preview restored');
+    await page.goto(BASE + '/adir/child.md');
+    await page.evaluate('history.back()');
+    await waitFor(() => page.evaluate(check), 'preview restored after back');
+    rec(`Reload and back in ${view}`, await page.evaluate('history.length') === len + 1 && !pageErrors.length, pageErrors);
+  });
+}
+
+await runScenario('Legacy search respects grid; desk navigation is explicit', async () => {
+  const { page, pageErrors } = await fresh();
+  await page.goto(BASE + '/__/search?q=leaf&sort=Size:Desc&hidden=1');
+  await page.evaluate(`localStorage.setItem('cb-browse-view','grid');
+    history.replaceState({cb:{...history.state.cb,view:'tree',selected:'leaf.md'}},'')`);
+  const loaded = waitForLoad(page);
+  await page.send('Page.reload');
+  await loaded;
+  const results = `history.state?.cb.view === 'grid' && history.state.cb.q === 'leaf' &&
+    history.state.cb.sort === 'Size:Desc' && history.state.cb.hidden === 1 &&
+    !!document.querySelector('#cb-view-grid:not([hidden]) .cb-selected[data-native-path-encoded="leaf.md"]')`;
+  await waitFor(() => page.evaluate(results), 'legacy grid');
+  await page.click('.cb-desk-link');
+  await waitFor(() => page.evaluate(`location.pathname === '/' && !!document.querySelector('.desk-row')`), 'root desk');
+  await page.evaluate('history.back()');
+  await waitFor(() => page.evaluate(results), 'grid after back');
+  rec('Legacy search grid', !pageErrors.length, pageErrors);
+});
+
 await runScenario('T7 old search keeps query, rules, selection and result navigation', async () => {
   const { page, pageErrors } = await fresh();
   await page.goto(BASE + '/__/search?q=leaf&sort=Size:Desc&hidden=1');
@@ -1476,7 +1533,7 @@ await runScenario('T7 old search keeps query, rules, selection and result naviga
   const check = `history.state?.cb.view === 'list' && document.querySelector('#cb-search-q')?.value === 'leaf' &&
     document.querySelectorAll('tr.cb-row[data-browser-entry]').length === 2 &&
     !!document.querySelector('tr.cb-selected[data-native-path-encoded="leaf.md"]') &&
-    !document.querySelector('[data-cb-view="tree"],#cb-tree-nav,.cb-desk-link')`;
+    !document.querySelector('[data-cb-view="tree"],#cb-tree-nav') && document.querySelectorAll('.cb-desk-link').length === 1`;
   await waitFor(() => page.evaluate(check), 'restored search');
   const after = await uiState(page);
   await page.click('tr.cb-selected a');

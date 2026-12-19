@@ -537,14 +537,20 @@
   // 所有入口（包括书桌自己的 popstate/pageshow）在应用历史前先验地址。
   // 旧阅读项必须借完整文件页确认身份，再交接给父目录，不能请求文件的目录 JSON。
   function readSnapshot() {
-    const value = history.state?.cb;
-    if (!isValidSnapshot(value) || !snapshotMatchesLocation(value)) return null;
-    if (value.view !== 'tree') return { ...value, legacy: false, openInDesk: false };
+    const raw = history.state?.cb;
+    if (!isValidSnapshot(raw) || !snapshotMatchesLocation(raw)) return null;
+    // v1 只传递浏览字段。丢弃额外字段，不把它们带到交接或未来的恢复中。
+    const { v, surface, view, path, q, hash, scroll, sort, hidden, opened, openedKind, selected } = raw;
+    const value = { v, surface, view, path, q, hash, scroll, sort, hidden, opened, openedKind, selected };
+    if (Object.keys(raw).some(key => !Object.hasOwn(value, key))) {
+      history.replaceState({ cb: value }, '');
+    }
+    if (view !== 'tree') return value;
     if (value.surface === 'reading') return { ...value, view: null, openInDesk: true };
     const search = value.surface === 'search';
     const file = value.openedKind === 'reading' && value.opened && value.opened !== value.path;
     return {
-      ...value, legacy: true, openInDesk: false,
+      ...value, legacy: true,
       view: search ? (loadViewPref() === 'grid' ? 'grid' : 'list') : 'desk',
       opened: file ? value.opened : null, openedKind: file ? 'reading' : null,
     };
@@ -1619,7 +1625,7 @@
   // href 中); 当前标题 = 阅读线 (root 顶部 20%) 之上且 top 最大 (文档序最靠后)
   // 的已收录标题. IntersectionObserver 只在任一标题越过阅读线时唤醒重算, 重算
   // 为廉价的 rect 全量扫描. rootEl 传 null 以视口为根 (完整页), 传元素以该
-  // 滚动容器为根 (pane). 返回 disposer (observer disconnect + scroll 监听移除),
+  // 滚动容器为根 (书桌阅读栏). 返回 disposer (observer disconnect + scroll 监听移除),
   // 调用方决定注册进哪个生命周期。
   function installTocSpy(docEl, tocNav, rootEl) {
     if (!docEl.classList.contains('cb-paper')) {
@@ -2410,15 +2416,16 @@
 
   function installDeskLink() {
     const group = document.querySelector('.cb-topbar .cb-view-group');
-    if (state.kind !== 'directory' || !group) return;
+    if (!isBrowseView() || !group) return;
     const button = document.createElement('button');
     button.className = 'cb-icon-btn cb-desk-link';
     button.textContent = '书桌';
     button.onclick = () => {
       persistView('desk');
-      const file = state.openedKind === 'reading' && state.opened;
-      handoff({ kind: 'directory', path: state.path, locate: state.selected,
-        opened: file || null, openedKind: file ? 'reading' : null, sameLocation: true }, 'desk');
+      const directory = state.kind === 'directory';
+      const file = directory && state.openedKind === 'reading' && state.opened;
+      handoff({ kind: 'directory', path: state.path, locate: directory ? state.selected : null,
+        opened: file || null, openedKind: file ? 'reading' : null, sameLocation: directory }, 'desk');
     };
     group.append(button);
   }

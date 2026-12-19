@@ -1088,7 +1088,7 @@ fn reading_desk_button(slot: &str) -> Markup {
             data-cb-reading-desk id=(reading_id("desk", slot)) hidden
             aria-label="在书桌中打开" data-cb-tip="在书桌中打开" {
             (icon_desk())
-            span.cb-reading-label { "书桌" }
+            span.cb-reading-label { "在书桌中打开" }
         }
     }
 }

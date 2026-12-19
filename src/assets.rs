@@ -451,6 +451,7 @@ mod tests {
 
         // isValidSnapshot: managed 历史快照形状 (版本/表面/视图/规则/身份/可空性)
         for snap in [
+            "{v:1,surface:'directory',view:'desk',path:'a',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:'a/f.md',openedKind:'reading',selected:null}",
             "{v:1,surface:'directory',view:'list',path:'',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
             "{v:1,surface:'directory',view:'tree',path:'a/b',q:null,hash:'#x',sort:'Size:Desc',hidden:1,opened:'a/b/f.txt',openedKind:'reading',selected:'a/b'}",
             "{v:1,surface:'directory',view:'list',path:'',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:'.hidden.pdf',openedKind:'directory',selected:null}",
@@ -466,6 +467,11 @@ mod tests {
             "42",
             "'x'",
             "{}",
+            "{v:1,surface:'directory',view:'desk',path:'a',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:'a/f.md',openedKind:'directory',selected:null}",
+            "{v:1,surface:'directory',view:'desk',path:'a',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:'a',openedKind:'reading',selected:null}",
+            "{v:1,surface:'directory',view:'desk',path:'a',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:'a%2Ff.md',openedKind:'reading',selected:null}",
+            "{v:1,surface:'directory',view:'desk',path:'a',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:'a/f.md',openedKind:'reading',selected:'a%2Ff.md'}",
+            "{v:1,surface:'directory',view:'desk',path:'a',q:null,hash:'',sort:'Name:Asc',hidden:'1',opened:'a/f.md',openedKind:'reading',selected:null}",
             "{v:2,surface:'directory',view:'list',path:'',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
             "{v:'1',surface:'directory',view:'list',path:'',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
             "{v:1,surface:'browse',view:'list',path:'',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
