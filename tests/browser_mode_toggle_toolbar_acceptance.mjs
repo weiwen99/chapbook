@@ -2073,6 +2073,7 @@ await runScenario('A3 mobile: two-line list, two-column grid, bottom sheets, ful
       actions: getComputedStyle(document.querySelector('.cb-preview-actions')).display,
       more: getComputedStyle(document.querySelector('[data-cb-preview-more]')).display,
       paperBarInToolbar: !!p.querySelector('.cb-preview-toolbar .paper-bar'),
+      titleH: document.querySelector('#cb-preview-title').getBoundingClientRect().height,
     };
   })()`);
   await page.click('[data-cb-preview-more]');
@@ -2124,7 +2125,7 @@ await runScenario('A3 mobile: two-line list, two-column grid, bottom sheets, ful
     preview.rect[0] === 0 && preview.rect[1] === 0 && preview.rect[2] === 390 && preview.rect[3] === 844 &&
     preview.bodyOpen && preview.topbar === 'none' && preview.main === 'none' &&
     preview.back === 'flex' && preview.actions === 'none' && preview.more === 'flex' &&
-    preview.paperBarInToolbar &&
+    preview.paperBarInToolbar && preview.titleH > 0 && preview.titleH <= 24 &&
     actions.pos === 'fixed' && actions.bottom <= 9 && actions.left <= 9 && actions.right <= 9 &&
     actions.minH >= 44 && actions.labels.some(t => t.includes('新标签')) &&
     grid.cols === 2 && grid.cardW > 150 && grid.overflow && grid.eyeOpacity === '1' && grid.moreH >= 38 &&
