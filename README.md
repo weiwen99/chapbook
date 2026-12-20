@@ -143,8 +143,8 @@ cp target/release/chapbook /usr/local/bin/
 ```
 
 预编译二进制与中文发布说明见 [GitHub Releases](https://github.com/weiwen99/chapbook/releases)。
-v0.7.0 支持 Linux x86_64（musl）、macOS Apple Silicon 和 Windows x86_64（GNU），版本说明见
-[v0.7.0 发布概要](docs/release-notes-v0.7.0.md)。更新后需重启原有 chapbook 进程。
+v0.8.0 支持 Linux x86_64（musl）、macOS Apple Silicon 和 Windows x86_64（GNU），版本说明见
+[v0.8.0 发布概要](docs/release-notes-v0.8.0.md)。更新后需重启原有 chapbook 进程。
 
 ## Run
 
