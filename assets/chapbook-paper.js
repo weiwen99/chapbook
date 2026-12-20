@@ -36,7 +36,7 @@ function parseStoredReadingPosition(raw) {
   }
 }
 
-function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, actionUrl, barSlot, anchor: initialAnchor }) {
+function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, actionUrl, barSlot, anchor: initialAnchor, syncSnapshot }) {
   const full = scroller === window;
   const externalBar = !!barSlot;
   const key = 'cb-reading:' + path;
@@ -308,7 +308,8 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
     const total = full
       ? Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)
       : scroller.scrollHeight;
-    const target = contentTop + anchor.d - lineOffset;
+    const offset = Math.max(0, Math.min(rect.height, anchor.d));
+    const target = contentTop + offset - lineOffset;
     if (!Number.isFinite(target)) return false;
     const top = Math.max(0, Math.min(Math.max(0, total - viewport), target));
     if (full) window.scrollTo({ top, left: 0, behavior: 'instant' });
@@ -356,8 +357,8 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
         y: Math.round((Number.isFinite(y) ? y : 0) * 100) / 100,
         a: anchor,
       }));
-      if (typeof updateReadingSnapshotPosition === 'function') {
-        updateReadingSnapshotPosition(path, anchor, y);
+      if (typeof syncSnapshot === 'function') {
+        syncSnapshot(path, anchor, y);
       }
     }
   }

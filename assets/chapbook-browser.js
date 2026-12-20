@@ -3153,6 +3153,7 @@
       doc, path, scroller, scroll, hash, readPref, writePref, actionUrl,
       barSlot: barSlot || null,
       anchor: isValidPaperAnchor(anchor) ? anchor : null,
+      syncSnapshot: updateReadingSnapshotPosition,
     });
   }
 

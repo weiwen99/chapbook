@@ -2568,6 +2568,24 @@ for (const format of ['md', 'org']) {
     await waitFor(() => page.evaluate("!document.querySelector('#cb-view-grid').hidden"), 'grid back');
     await settleFrames(page);
     const gridBack = await paperLineMetrics(page, '#cb-preview-content');
+    // 滚动后刷新: 历史快照的位置更新到最新段落, 不沿用交接时的旧值.
+    await scrollPaperTo(page, '#cb-preview-content', 'P060', 12);
+    const beforeReload = await paperLineMetrics(page, '#cb-preview-content');
+    const loadedReload = waitForLoad(page);
+    await page.send('Page.reload');
+    await loadedReload;
+    await waitFor(() => page.evaluate(`(() => {
+      const p = document.getElementById('cb-preview');
+      return p && !p.hidden && p.querySelector('.cb-paper')?.textContent.includes('P080') &&
+        document.querySelector('#cb-view-grid .cb-selected')?.title === ${JSON.stringify(name02)} &&
+        document.querySelector('#cb-view-grid .cb-opened')?.title === ${JSON.stringify(name01)};
+    })()`), 'reloaded grid preview');
+    await settleFrames(page);
+    const reloadPos = await paperLineMetrics(page, '#cb-preview-content');
+    const reloadState = await page.evaluate(`(() => ({
+      view: history.state.cb.view, opened: history.state.cb.opened, selected: history.state.cb.selected,
+      title: document.getElementById('cb-preview-title')?.textContent.trim(),
+    }))()`);
     // 历史/存储/URL 不保存正文段落文字或权限 token.
     const privacy = await page.evaluate(`(() => {
       const stateText = JSON.stringify(history.state || null);
@@ -2577,7 +2595,7 @@ for (const format of ['md', 'org']) {
       const token = document.querySelector('meta[name="cb-native-open-token"]')?.getAttribute('content') || '';
       const checks = [stateText, offsets, location.href];
       return {
-        hasBody: checks.some(s => s.includes('在山与海之间') || s.includes('P020') || s.includes('P045')),
+        hasBody: checks.some(s => s.includes('在山与海之间') || s.includes('P020') || s.includes('P045') || s.includes('P060')),
         hasToken: !!token && checks.some(s => s.includes(token)),
         offsetSample: offsets.slice(0, 160),
         hasNativeTokenMeta: !!token,
@@ -2589,6 +2607,9 @@ for (const format of ['md', 'org']) {
     const ok = near(listPos, 'P020', 15) && near(afterJ, 'P020', 15) && near(gridPos, 'P020', 15) &&
       near(deskPos, 'P020', 15) && near(deskMoved, 'P045', 8) &&
       near(listBack, 'P045', 8) && near(gridBack, 'P045', 8) &&
+      near(beforeReload, 'P060', 12) && near(reloadPos, 'P060', 12) &&
+      reloadState.view === 'grid' && reloadState.opened === enc01 &&
+      reloadState.selected === enc02 && reloadState.title === enc01 &&
       jState.selected === name02 && jState.opened === name01 &&
       jState.title === enc01 && jState.sameDoc && jState.len === len0 &&
       gridState.selected === name02 && gridState.opened === name01 &&
@@ -2603,7 +2624,8 @@ for (const format of ['md', 'org']) {
       listBackState.len === len0 && !privacy.hasBody && !privacy.hasToken &&
       pageErrors.length === 0;
     rec(`A8 reading anchor across list/grid/desk (${format})`, ok,
-      JSON.stringify({ scrollList, listPos, afterJ, jState, gridPos, gridState, deskPos, deskState, deskMoved, listBack, listBackState, gridBack, privacy, errors: pageErrors }));
+      JSON.stringify({ scrollList, listPos, afterJ, jState, gridPos, gridState, deskPos, deskState, deskMoved,
+        listBack, listBackState, gridBack, beforeReload, reloadPos, reloadState, privacy, errors: pageErrors }));
   });
 }
 
@@ -2772,6 +2794,10 @@ await runScenario('A9 image preview: wide/tall/small fit proportionally in list/
   await waitPreviewImage(page, '#cb-preview-content');
   const gridTall = await imageMetrics(page, '#cb-preview-content');
   await closeDesktop();
+  await page.click(`#cb-view-grid .cb-grid-item[data-native-path-encoded="${dirName}/small.png"] .cb-picture`);
+  await waitPreviewImage(page, '#cb-preview-content');
+  const gridSmall = await imageMetrics(page, '#cb-preview-content');
+  await closeDesktop();
   // 调整可用区域 (1024x600): 仍完整等比显示, 不滚动.
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 600, deviceScaleFactor: 0, mobile: false });
   await settleFrames(page);
@@ -2822,6 +2848,11 @@ await runScenario('A9 image preview: wide/tall/small fit proportionally in list/
   })()`);
   await mp.click('[data-cb-preview-back]');
   await waitFor(() => mp.evaluate("document.getElementById('cb-preview').hidden"), 'mobile wide closed');
+  await mp.click(`tr.cb-row[data-native-path-encoded="${dirName}/small.png"] [data-cb-action="preview"]`);
+  await waitPreviewImage(mp, '#cb-preview-content');
+  const mobileSmall = await imageMetrics(mp, '#cb-preview-content');
+  await mp.click('[data-cb-preview-back]');
+  await waitFor(() => mp.evaluate("document.getElementById('cb-preview').hidden"), 'mobile small closed');
   await mp.click(`tr.cb-row[data-native-path-encoded="${dirName}/tall.png"] [data-cb-action="preview"]`);
   await waitPreviewImage(mp, '#cb-preview-content');
   const mobileTall = await imageMetrics(mp, '#cb-preview-content');
@@ -2847,18 +2878,19 @@ await runScenario('A9 image preview: wide/tall/small fit proportionally in list/
   const ok = imageFits(listWide, 1600, 700) && imageFits(listTall, 700, 1600) && imageFits(listSmall, 120, 60) &&
     thumb.objectFit === 'cover' && thumb.fills && thumb.natural[0] === 1600 && thumb.natural[1] === 700 &&
     Math.abs(thumb.renderedRatio - thumb.naturalRatio) > 0.05 &&
-    imageFits(gridWide, 1600, 700) && imageFits(gridTall, 700, 1600) &&
+    imageFits(gridWide, 1600, 700) && imageFits(gridTall, 700, 1600) && imageFits(gridSmall, 120, 60) &&
     imageFits(resizedWide, 1600, 700) && imageFits(resizedTall, 700, 1600) &&
     docImage.inDoc && !docImage.directFragmentChild && docImage.objectFit === 'fill' &&
     docImage.width > 0 && docImage.width <= docImage.docWidth + 1 && docImage.ratioDiff < 0.02 &&
-    imageFits(mobileWide, 1600, 700) && imageFits(mobileTall, 700, 1600) && imageFits(mobileTallLandscape, 700, 1600) &&
+    imageFits(mobileWide, 1600, 700) && imageFits(mobileSmall, 120, 60) &&
+    imageFits(mobileTall, 700, 1600) && imageFits(mobileTallLandscape, 700, 1600) &&
     mobileBox.rect[0] === 0 && mobileBox.rect[1] === 0 && mobileBox.rect[2] === 390 && mobileBox.rect[3] === 844 &&
     mobileBox.viewport[0] === 390 && mobileBox.viewport[1] === 844 && mobileBox.panelOpen &&
     imageFits(deskWide, 1600, 700) && imageFits(deskTall, 700, 1600) && imageFits(deskSmall, 120, 60) &&
     pageErrors.length === 0 && mErrors.length === 0 && dErrors.length === 0;
   rec('A9 image preview: wide/tall/small fit proportionally in list/grid/desk and mobile', ok,
-    JSON.stringify({ listWide, listTall, listSmall, thumb, gridWide, gridTall, resizedWide, resizedTall,
-      docImage, mobileWide, mobileBox, mobileTall, mobileTallLandscape, deskWide, deskTall, deskSmall,
+    JSON.stringify({ listWide, listTall, listSmall, thumb, gridWide, gridTall, gridSmall, resizedWide, resizedTall,
+      docImage, mobileWide, mobileBox, mobileSmall, mobileTall, mobileTallLandscape, deskWide, deskTall, deskSmall,
       errors: [...pageErrors, ...mErrors, ...dErrors] }));
 });
 
