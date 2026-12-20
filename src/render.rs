@@ -1059,7 +1059,7 @@ fn entry_row(
 }
 
 /// PDF 条目的统一判定: 文件 (非目录) 且编码后缀为 ASCII 大小写不敏感 `.pdf`.
-/// 目录名 `folder.pdf` 与无 identity 的路径都不算.
+/// 目录名 `folder.pdf` 不算；identity 与可操作路径由调用方另行校验.
 fn entry_is_pdf(f: &FileMeta) -> bool {
     !f.is_directory
         && f.extension()
@@ -1098,7 +1098,7 @@ fn entry_actions(f: &FileMeta, options: ListingOptions, native_token: Option<&st
                     title="更多操作" {
                     (icon_dots("cb-ui-icon"))
                 }
-                div class="cb-menu-panel cb-item-menu-panel"
+                div class="cb-menu-panel cb-item-menu-panel" role="group"
                     aria-label=(format!("{label} 的操作")) {
                     div.cb-menu-head {
                         bdi dir="auto" { (label) }
