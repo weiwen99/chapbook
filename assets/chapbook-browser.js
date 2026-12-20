@@ -277,6 +277,10 @@
     ) {
       return false;
     }
+    // 阅读段落锚点 (可选): 只含正文 DOM 结构路径与块内偏移, 不含正文或 token.
+    if (value.anchor !== undefined && value.anchor !== null && !isValidPaperAnchor(value.anchor)) {
+      return false;
+    }
     if (value.opened !== null && (!isValidEncodedPath(value.opened) || /%2f/i.test(value.opened))) return false;
     if (value.openedKind !== null && value.openedKind !== 'reading' && value.openedKind !== 'directory') return false;
     if ((value.opened === null) !== (value.openedKind === null)) return false;
@@ -498,12 +502,41 @@
 
   // 独立阅读位置 (px): 独立阅读页记录窗口滚动; 浏览视图的已打开文档位置
   // 由纸面脚本按同源路径偏好 (cb-offset:<path>) 持久化, 切换视图时另经 handoff
-  // 的 scroll 字段显式交接.
+  // 的 scroll (旧像素回退) 与 anchor (段落+相对位置) 显式交接.
+  let fullPagePaper = null;
+
+  function currentSnapshotAnchor() {
+    if (state.kind === 'reading' && state.view === null &&
+        fullPagePaper && typeof fullPagePaper.captureAnchor === 'function') {
+      return fullPagePaper.captureAnchor();
+    }
+    return null;
+  }
+
   function readingScrollY() {
     if (state.kind !== 'reading' || state.view !== null) return null;
     const y = window.scrollY;
     return Number.isFinite(y) && y > 0 ? Math.round(y) : 0;
   }
+
+  // 纸面滚动/卸载时只更新当前有效的已打开文档历史快照的位置字段;
+  // 交接进行中不改写 (新目标快照由 handoff 自己写入).
+  function updateReadingSnapshotPosition(path, anchor, y) {
+    if (!initialized || handoffPending) return;
+    const activePath = state.kind === 'reading' && state.view === null ? state.path : state.opened;
+    if (activePath !== path) return;
+    const raw = history.state && history.state.cb;
+    if (!raw || raw.v !== SNAPSHOT_VERSION || raw.surface !== state.kind || raw.view !== state.view) return;
+    if (raw.path !== state.path) return;
+    if (raw.opened !== (state.kind === 'reading' && state.view === null ? null : state.opened)) return;
+    const next = { ...raw, anchor: isValidPaperAnchor(anchor) ? anchor : null };
+    if (state.kind === 'reading' && state.view === null) {
+      next.scroll = Number.isFinite(y) && y > 0 ? Math.round(y) : 0;
+    }
+    history.replaceState({ cb: next }, '');
+  }
+
+  let handoffPending = false;
 
   function restoreReadingScroll(y) {
     if (typeof y !== 'number' || !Number.isFinite(y) || y <= 0) return;
@@ -525,6 +558,7 @@
       q: state.kind === 'search' ? state.q : null,
       hash: location.hash,
       scroll: readingScrollY(),
+      anchor: currentSnapshotAnchor(),
       sort: state.rules.sort,
       hidden: state.rules.hidden ? 1 : 0,
       opened: state.opened,
@@ -544,8 +578,12 @@
   function readSnapshot() {
     const raw = history.state?.cb;
     if (!isValidSnapshot(raw) || !snapshotMatchesLocation(raw)) return null;
-    const { v, surface, view, path, q, hash, scroll, sort, hidden, opened, openedKind, selected } = raw;
-    const value = { v, surface, view, path, q, hash, scroll, sort, hidden, opened, openedKind, selected };
+    const { v, surface, view, path, q, hash, scroll, anchor, sort, hidden, opened, openedKind, selected } = raw;
+    const value = {
+      v, surface, view, path, q, hash, scroll,
+      anchor: anchor === undefined ? null : anchor,
+      sort, hidden, opened, openedKind, selected,
+    };
     if (Object.keys(raw).some(key => !Object.hasOwn(value, key))) {
       history.replaceState({ cb: value }, '');
     }
@@ -603,6 +641,10 @@
     );
     const cb = snapshotNow();
     if (target.scroll !== undefined && target.scroll !== null) cb.scroll = target.scroll;
+    if (Object.prototype.hasOwnProperty.call(target, 'anchor')) {
+      cb.anchor = isValidPaperAnchor(target.anchor) ? target.anchor : null;
+    }
+    handoffPending = true;
     if (sameLocation) history.replaceState({ cb }, '', url.href);
     else history.pushState({ cb }, '', url.href);
     location.reload();
@@ -942,6 +984,7 @@
       opened: open ? state.path : null, openedKind: open ? 'reading' : null,
       sameLocation: !!upgrade, hash: open ? location.hash : '',
       scroll: upgrade ? upgrade.scroll : readingScrollY(),
+      anchor: upgrade ? upgrade.anchor : currentSnapshotAnchor(),
     }, open ? 'desk' : loadViewPref());
   }
 
@@ -1745,6 +1788,7 @@
     const silent = !!(opts && opts.silent);
     const source = !!(opts && opts.source);
     const force = !!(opts && opts.force);
+    const initialAnchor = opts && isValidPaperAnchor(opts.anchor) ? opts.anchor : null;
     if (isPdfFile(encodedPath, kind === 'dir' || kind === 'directory' ? 'dir' : 'file')) {
       // PDF 不进入预览层: 列表/网格/搜索打开浏览器原生 PDF (新 tab); silent 恢复不弹窗.
       if (!silent) window.open(browseActionUrl(encodedPath, 'full').href, '_blank', 'noopener');
@@ -1827,7 +1871,7 @@
             const tools = paperToolsSlot();
             const initialScroll = opts && typeof opts.scroll === 'number' && Number.isFinite(opts.scroll)
               ? opts.scroll : undefined;
-            disposePanelPaper = enhancePaper(host, identity, host, initialScroll, undefined, tools);
+            disposePanelPaper = enhancePaper(host, identity, host, initialScroll, undefined, tools, initialAnchor);
           }
           renderMermaidIn(host);
           renderJsonIn(host);
@@ -1845,7 +1889,7 @@
       });
   }
 
-  function restoreOpenedPanel(initialScroll) {
+  function restoreOpenedPanel(initialScroll, initialAnchor) {
     const opened = state.opened;
     if (opened === null || opened === '' || !isValidEncodedPath(opened)) return;
     const entry = findEntryByIdentity(opened);
@@ -1855,6 +1899,7 @@
     openPreview(opened, kind, {
       silent: true,
       scroll: typeof initialScroll === 'number' && Number.isFinite(initialScroll) ? initialScroll : undefined,
+      anchor: isValidPaperAnchor(initialAnchor) ? initialAnchor : null,
     });
   }
 
@@ -2598,10 +2643,12 @@
         const readingOpened = state.opened && state.openedKind === 'reading' ? state.opened : null;
         const content = panelContent();
         const scroll = readingOpened && content && content.getClientRects().length ? content.scrollTop : null;
+        const anchor = readingOpened && disposePanelPaper && typeof disposePanelPaper.captureAnchor === 'function'
+          ? disposePanelPaper.captureAnchor() : null;
         handoff({
           kind: 'directory', path: state.path, locate: state.selected,
           opened: readingOpened, openedKind: readingOpened ? 'reading' : null,
-          sameLocation: true, hash: location.hash, scroll,
+          sameLocation: true, hash: location.hash, scroll, anchor,
         }, 'desk');
         return;
       }
@@ -2982,15 +3029,17 @@
     const snapshot = readSnapshot();
     const useSnapshot = snapshot?.surface === surface;
     let initialScroll = null;
+    let initialAnchor = null;
     if (useSnapshot) {
       applySnapshot(snapshot);
       initialScroll = typeof snapshot.scroll === 'number' && Number.isFinite(snapshot.scroll)
         ? snapshot.scroll : null;
+      initialAnchor = isValidPaperAnchor(snapshot.anchor) ? snapshot.anchor : null;
       if (snapshot.openInDesk) {
         readingDirectory(true, snapshot);
         return;
       }
-      if (snapshot.surface === 'reading') restoreReadingScroll(snapshot.scroll);
+      if (snapshot.surface === 'reading' && initialAnchor === null) restoreReadingScroll(snapshot.scroll);
     } else {
       const explicit = explicitUrlRules();
       state.kind = surface;
@@ -3036,7 +3085,7 @@
       installDesk({
         state, readPref, writePref, persistHidden, persistSort, treeUrl, treePathFromHref,
         isValidEncodedPath, parentEncodedPath, actionUrl, browseActionUrl, contextUrl,
-        replaceCurrentEntry, pushEntry, readSnapshot, applySnapshot, initialScroll,
+        replaceCurrentEntry, pushEntry, readSnapshot, applySnapshot, initialScroll, initialAnchor,
         handoff, persistView, readFragmentResponse, wrapperSurface, wrapperIsPlaceholder,
         isHtmlFile, isPdfFile, renderMermaidIn, renderJsonIn, installTocSpy,
         enhancePaper, canStartDeskResize, ownsDeskResize,
@@ -3047,7 +3096,13 @@
       return;
     }
     if (surface === 'reading' && state.view === null) {
-      if (enhancePaper(document.body, pagePath, window, useSnapshot ? initialScroll : undefined)) {
+      fullPagePaper = enhancePaper(
+        document.body, pagePath, window,
+        useSnapshot ? initialScroll : undefined,
+        undefined, null,
+        useSnapshot ? initialAnchor : null
+      ) || null;
+      if (fullPagePaper) {
         fullPageSpyDisposer?.();
         initFullPageTocSpy();
       }
@@ -3063,7 +3118,7 @@
       wireDetails(document);
       installPageScrollThumb();
       ensurePreviewThumb();
-      restoreOpenedPanel(initialScroll);
+      restoreOpenedPanel(initialScroll, initialAnchor);
     } else {
       syncControlState();
     }
@@ -3089,7 +3144,7 @@
     group.append(button);
   }
 
-  function enhancePaper(root, path, scroller, scroll, hash, barSlot) {
+  function enhancePaper(root, path, scroller, scroll, hash, barSlot, anchor) {
     if (!/\.(md|org)$/i.test(path)) return;
     const doc = root.querySelector('.cb-doc');
     if (!doc || doc.classList.contains('cb-paper')) return;
@@ -3097,6 +3152,7 @@
     return installPaper({
       doc, path, scroller, scroll, hash, readPref, writePref, actionUrl,
       barSlot: barSlot || null,
+      anchor: isValidPaperAnchor(anchor) ? anchor : null,
     });
   }
 

@@ -637,6 +637,24 @@ button.cb-picture { cursor: pointer; }
   min-height: 100%;
 }
 .cb-preview-content > .cb-fragment:has(> .cb-html-preview) { height: 100%; }
+/* 独立图片预览: 在预览面板/书桌阅读区按可用区域等比完整显示, 不裁切或拉伸;
+ * 仅作用于媒体 fragment 的直接 img — 网格缩略图 (cb-photo) 与文中图 (cb-doc img) 不变. */
+.cb-preview-content > .cb-fragment:has(> img),
+.desk-content > .cb-fragment:has(> img) {
+  box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; height: 100%; min-height: 0;
+  padding: 18px;
+  overflow: hidden;
+}
+.cb-preview-content > .cb-fragment:has(> img) > img,
+.desk-content > .cb-fragment:has(> img) > img {
+  display: block; flex: 0 1 auto;
+  width: auto; height: auto;
+  max-width: 100%; max-height: 100%;
+  min-width: 0; min-height: 0;
+  object-fit: contain;
+}
 .cb-preview-content > :not(.cb-fragment):not(.cb-doc) { padding: 18px; }
 .cb-preview-content [data-cb-preview-error] {
   margin: 12px 18px; padding: 10px 12px; border-radius: 8px;

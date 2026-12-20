@@ -148,6 +148,7 @@ function installDesk(api) {
   let revision = null;
   let source = false;
   let dispose;
+  let paperHandle = null;
 
   function ordinary(event) {
     return !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey &&
@@ -540,6 +541,7 @@ function installDesk(api) {
     preview = null;
     dispose?.();
     dispose = null;
+    paperHandle = null;
     bodyEl.classList.add('desk-empty');
     bodyEl.classList.remove('desk-reading');
     $('#desk-update').hidden = true;
@@ -554,13 +556,14 @@ function installDesk(api) {
     content.replaceChildren(welcome);
   }
 
-  async function readFile(path, entry, asSource = false, scroll, hash) {
+  async function readFile(path, entry, asSource = false, scroll, hash, anchor) {
     if (!path || !api.isValidEncodedPath(path)) return;
     preview?.abort();
     const owner = new AbortController();
     preview = owner;
     dispose?.();
     dispose = null;
+    paperHandle = null;
     source = asSource;
     revision = entry?.revision || baseline?.files.get(path);
     const pdf = api.isPdfFile(path, 'file');
@@ -626,7 +629,8 @@ function installDesk(api) {
       }
       content.replaceChildren(wrapper);
       if (!api.wrapperIsPlaceholder(wrapper)) {
-        const paper = api.enhancePaper(wrapper, path, content, scroll, hash, slot);
+        const paper = api.enhancePaper(wrapper, path, content, scroll, hash, slot, anchor);
+        paperHandle = paper || null;
         const toc = wrapper.querySelector('.cb-doc-toc nav');
         const media = matchMedia('(min-width: 75rem)');
         let spy;
@@ -639,6 +643,7 @@ function installDesk(api) {
         dispose = () => {
           media.removeEventListener('change', track);
           paper?.();
+          if (paperHandle === paper) paperHandle = null;
           spy?.();
           if (slot) slot.replaceChildren();
         };
@@ -683,8 +688,10 @@ function installDesk(api) {
       refresh(true);
     }
     if (prior.opened !== state.opened) {
-      if (state.opened) readFile(state.opened, entries.find(e => e.path === state.opened));
-      else empty();
+      if (state.opened) {
+        readFile(state.opened, entries.find(e => e.path === state.opened), false,
+          snapshot.scroll ?? undefined, location.hash, snapshot.anchor ?? null);
+      } else empty();
     }
     mark();
   }
@@ -818,10 +825,12 @@ function installDesk(api) {
       api.persistView(next);
       const readingOpened = state.opened && state.openedKind === 'reading' ? state.opened : null;
       const scroll = readingOpened && content.getClientRects().length ? content.scrollTop : null;
+      const anchor = readingOpened && paperHandle && typeof paperHandle.captureAnchor === 'function'
+        ? paperHandle.captureAnchor() : null;
       api.handoff({
         kind: 'directory', path: state.path, locate: state.selected,
         opened: readingOpened, openedKind: readingOpened ? 'reading' : null,
-        sameLocation: true, hash: location.hash, scroll,
+        sameLocation: true, hash: location.hash, scroll, anchor,
       }, next);
     };
   }
@@ -889,7 +898,7 @@ function installDesk(api) {
   installScrollThumb(content, 0);
   menu(false);
   controls();
-  if (state.opened) readFile(state.opened, null, false, api.initialScroll, location.hash);
+  if (state.opened) readFile(state.opened, null, false, api.initialScroll, location.hash, api.initialAnchor);
   else empty();
   restore = { locate: state.selected };
   refresh();

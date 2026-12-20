@@ -458,6 +458,8 @@ mod tests {
             "{v:1,surface:'search',view:'grid',path:'',q:'hi',hash:'',sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
             "{v:1,surface:'reading',view:null,path:'a.md',q:null,hash:'#h',sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:'a.md'}",
             "{v:1,surface:'reading',view:'tree',path:'a.md',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
+            "{v:1,surface:'reading',view:null,path:'a.md',q:null,hash:'',scroll:120,anchor:{p:[2,0],d:12.5},sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
+            "{v:1,surface:'directory',view:'list',path:'',q:null,hash:'',scroll:null,anchor:null,sort:'Name:Asc',hidden:0,opened:'a.md',openedKind:'reading',selected:null}",
         ] {
             let expr = format!("module.exports.isValidSnapshot({snap})");
             assert!(eval_bool(&ctx, &expr), "must accept {snap}");
@@ -490,6 +492,13 @@ mod tests {
             "{v:1,surface:'search',view:'list',path:'',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
             "{v:1,surface:'directory',view:'list',path:'',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:null,openedKind:'reading',selected:null}",
             "{v:1,surface:'directory',view:'list',path:'',q:null,hash:'',sort:'Name:Asc',hidden:0,opened:'a.md',openedKind:'file',selected:null}",
+            "{v:1,surface:'reading',view:null,path:'a.md',q:null,hash:'',anchor:'x',sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
+            "{v:1,surface:'reading',view:null,path:'a.md',q:null,hash:'',anchor:[],sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
+            "{v:1,surface:'reading',view:null,path:'a.md',q:null,hash:'',anchor:{p:[],d:1},sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
+            "{v:1,surface:'reading',view:null,path:'a.md',q:null,hash:'',anchor:{p:[1.5],d:1},sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
+            "{v:1,surface:'reading',view:null,path:'a.md',q:null,hash:'',anchor:{p:[0],d:-1},sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
+            "{v:1,surface:'reading',view:null,path:'a.md',q:null,hash:'',anchor:{p:[0],d:1,x:1},sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
+            "{v:1,surface:'reading',view:null,path:'a.md',q:null,hash:'',anchor:{p:'x',d:1},sort:'Name:Asc',hidden:0,opened:null,openedKind:null,selected:null}",
         ] {
             let expr = format!("module.exports.isValidSnapshot({snap})");
             assert!(!eval_bool(&ctx, &expr), "must reject {snap}");

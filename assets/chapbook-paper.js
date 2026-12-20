@@ -1,5 +1,42 @@
 /* 共享阅读增强，保留服务端的标题锚点、TOC、代码和公式节点。 */
-function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, actionUrl, barSlot }) {
+
+// 阅读位置锚点: 只含正文 DOM 中的块级结构路径与块内像素偏移, 不保存原文,
+// 不依赖窗口宽度/字号/滚动像素; 供跨视图交接、历史快照与同源偏好共用.
+function isValidPaperAnchor(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length !== 2 || !Object.prototype.hasOwnProperty.call(value, 'p') ||
+      !Object.prototype.hasOwnProperty.call(value, 'd')) return false;
+  if (!Array.isArray(value.p) || value.p.length === 0 || value.p.length > 64) return false;
+  for (const index of value.p) {
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index > 100000) return false;
+  }
+  if (typeof value.d !== 'number' || !Number.isFinite(value.d) || value.d < 0 || value.d > 1000000) return false;
+  return true;
+}
+
+// 同源偏好 cb-offset:<path>: 兼容旧的纯像素数字字符串; 新格式为
+// {"v":1,"y":<px>,"a":<anchor|null>}. 无效记录返回 null, 锚点无效时保留像素回退.
+function parseStoredReadingPosition(raw) {
+  if (typeof raw !== 'string' || raw === '') return null;
+  const trimmed = raw.trim();
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const y = Number(trimmed);
+    return Number.isFinite(y) && y >= 0 ? { y: y, a: null } : null;
+  }
+  try {
+    const value = JSON.parse(trimmed);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const y = typeof value.y === 'number' && Number.isFinite(value.y) && value.y >= 0 ? value.y : null;
+    const a = isValidPaperAnchor(value.a) ? value.a : null;
+    if (y === null && a === null) return null;
+    return { y: y, a: a };
+  } catch (_) {
+    return null;
+  }
+}
+
+function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, actionUrl, barSlot, anchor: initialAnchor }) {
   const full = scroller === window;
   const externalBar = !!barSlot;
   const key = 'cb-reading:' + path;
@@ -185,23 +222,104 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
     // 有目录的铺满也先停在 80em，避免目录移到右侧时正文反而缩窄。
     const fill = width.value === 'fill' && (!toc || side);
     doc.style.setProperty('--paper-width', fill ? '100%' : limit + 'px');
-    if (anchor?.node.getClientRects().length) {
-      const delta = anchor.node.getBoundingClientRect().top - anchor.top;
+    if (anchor?.node && anchor.node.getClientRects().length) {
+      const line = readingLineY();
+      const delta = anchor.node.getBoundingClientRect().top - (line - anchor.offset);
       scroller.scrollBy({ top: delta, behavior: 'instant' });
     }
     scrollAnchor = readingAnchor();
   }
-  function readingAnchor() {
-    if (!(full ? scrollY : scroller.scrollTop)) return null;
+  // 正文阅读线: 预览/书桌取宿主工具栏下方内容区上缘起算; 完整阅读页的纸面工具条
+  // 在滚动后粘在阅读导航下方, 故按导航高 + 工具条高等价计算, 不随当前是否滚动漂移.
+  function readingLineY() {
+    if (full) {
+      const nav = document.querySelector('header.cb-reading-nav');
+      const navH = nav && nav.getClientRects().length ? nav.getBoundingClientRect().height : 0;
+      return navH + bar.getBoundingClientRect().height + innerHeight / 3;
+    }
+    return bar.getBoundingClientRect().bottom + scroller.clientHeight / 3;
+  }
+  function readingLineHit() {
     const box = body.getBoundingClientRect();
     const x = box.left + box.width / 2;
-    const y = bar.getBoundingClientRect().bottom + (full ? innerHeight : scroller.clientHeight) / 3;
+    const y = readingLineY();
     // 只命中视野内的块，不逐段扫描长文。段间空白取下一行。
     for (const line of [y, y + 24, y - 24]) {
       const node = document.elementFromPoint(x, line)?.closest('p,pre,li,tr,h1,h2,h3,h4,h5,h6');
-      if (node && body.contains(node)) return { node, top: node.getBoundingClientRect().top };
+      if (node && body.contains(node) && node.getClientRects().length) {
+        const rect = node.getBoundingClientRect();
+        return { node, line: y, rect };
+      }
     }
     return null;
+  }
+  function anchorIndex(node) {
+    let index = 0;
+    for (let sib = node.previousElementSibling; sib; sib = sib.previousElementSibling) {
+      if (!sib.classList.contains('paper-bar')) index += 1;
+    }
+    return index;
+  }
+  function anchorPathOf(node) {
+    const path = [];
+    let cur = node;
+    while (cur && cur !== body) {
+      const parent = cur.parentElement;
+      if (!parent || cur.classList.contains('paper-bar')) return null;
+      path.unshift(anchorIndex(cur));
+      cur = parent;
+      if (path.length > 64) return null;
+    }
+    return cur === body && path.length ? path : null;
+  }
+  function anchorNodeFor(path) {
+    let cur = body;
+    for (const wanted of path) {
+      let index = 0, next = null;
+      for (const child of cur.children) {
+        if (child.classList.contains('paper-bar')) continue;
+        if (index === wanted) { next = child; break; }
+        index += 1;
+      }
+      if (!next) return null;
+      cur = next;
+    }
+    return cur === body ? null : cur;
+  }
+  function captureAnchor() {
+    const hit = readingLineHit();
+    if (!hit) return null;
+    const path = anchorPathOf(hit.node);
+    if (!path) return null;
+    const offset = Math.max(0, Math.min(hit.rect.height, hit.line - hit.rect.top));
+    if (!Number.isFinite(offset)) return null;
+    return { p: path, d: Math.round(offset * 100) / 100 };
+  }
+  function restoreAnchor(anchor) {
+    if (!isValidPaperAnchor(anchor)) return false;
+    const node = anchorNodeFor(anchor.p);
+    if (!node || !node.getClientRects().length) return false;
+    const rect = node.getBoundingClientRect();
+    const scrollerRect = full ? { top: 0 } : scroller.getBoundingClientRect();
+    const contentTop = rect.top - scrollerRect.top + (full ? scrollY : scroller.scrollTop);
+    const line = readingLineY();
+    const lineOffset = line - scrollerRect.top;
+    const viewport = full ? innerHeight : scroller.clientHeight;
+    const total = full
+      ? Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)
+      : scroller.scrollHeight;
+    const target = contentTop + anchor.d - lineOffset;
+    if (!Number.isFinite(target)) return false;
+    const top = Math.max(0, Math.min(Math.max(0, total - viewport), target));
+    if (full) window.scrollTo({ top, left: 0, behavior: 'instant' });
+    else scroller.scrollTo({ top, left: 0, behavior: 'instant' });
+    return true;
+  }
+  function readingAnchor() {
+    if (!(full ? scrollY : scroller.scrollTop)) return null;
+    const hit = readingLineHit();
+    if (!hit) return null;
+    return { node: hit.node, offset: Math.max(0, Math.min(hit.rect.height, hit.line - hit.rect.top)) };
   }
   function resize() {
     const available = measureBar();
@@ -213,16 +331,34 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
   else window.addEventListener('resize', resize);
 
   const offsetKey = 'cb-offset:' + path;
-  const y = Number.isFinite(scroll) ? scroll : Number(readPref(offsetKey));
-  const anchor = full ? location.hash : hash;
-  if (anchor && !Number.isFinite(scroll)) reveal(anchor);
-  else if (y > 0) scroller.scrollTo({ top: y, behavior: 'instant' });
+  const stored = parseStoredReadingPosition(readPref(offsetKey));
+  const explicitScroll = typeof scroll === 'number' && Number.isFinite(scroll) ? scroll : null;
+  const explicitAnchor = isValidPaperAnchor(initialAnchor) ? initialAnchor : null;
+  const hasExplicit = explicitScroll !== null || explicitAnchor !== null;
+  const position = hasExplicit ? { y: explicitScroll, a: explicitAnchor } : stored;
+  const hashAnchor = full ? location.hash : hash;
+  if (hashAnchor && !hasExplicit) reveal(hashAnchor);
+  else if (position) {
+    const restored = position.a ? restoreAnchor(position.a) : false;
+    if (!restored && typeof position.y === 'number' && Number.isFinite(position.y) && position.y > 0) {
+      scroller.scrollTo({ top: position.y, left: 0, behavior: 'instant' });
+    }
+  }
   scrollAnchor = readingAnchor();
   let timer;
   function saveOffset() {
     clearTimeout(timer);
     if (doc.isConnected && doc.getClientRects().length) {
-      writePref(offsetKey, String(full ? scrollY : scroller.scrollTop));
+      const y = full ? scrollY : scroller.scrollTop;
+      const anchor = captureAnchor();
+      writePref(offsetKey, JSON.stringify({
+        v: 1,
+        y: Math.round((Number.isFinite(y) ? y : 0) * 100) / 100,
+        a: anchor,
+      }));
+      if (typeof updateReadingSnapshotPosition === 'function') {
+        updateReadingSnapshotPosition(path, anchor, y);
+      }
     }
   }
   function moved() {
@@ -236,11 +372,13 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
     window.addEventListener('pagehide', saveOffset);
   }
   scroller.addEventListener('scroll', moved, { passive: true });
-  return () => {
+  const dispose = () => {
     saveOffset();
     observer?.disconnect();
     if (!observer) window.removeEventListener('resize', resize);
     scroller.removeEventListener('scroll', moved);
     if (externalBar) bar.remove();
   };
+  dispose.captureAnchor = captureAnchor;
+  return dispose;
 }

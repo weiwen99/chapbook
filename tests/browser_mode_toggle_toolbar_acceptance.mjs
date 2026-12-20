@@ -15,10 +15,11 @@
 // 允许 BFCache 的 persisted pageshow 生命周期在 native-open 验收脚本中验证.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import net from 'node:net';
+import { deflateSync } from 'node:zlib';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -683,6 +684,163 @@ const rowOrder = (page) =>
   page.evaluate(
     '[...document.querySelectorAll("tr.cb-row[data-browser-entry]")].map((el) => el.getAttribute("data-native-path-encoded"))'
   );
+
+/* ---------- 阅读锚点、日期样本与图片预览辅助 ---------- */
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+function crc32(buffer) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buffer.length; i++) {
+    c ^= buffer[i];
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const tag = Buffer.from(type, 'ascii');
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([tag, data])), 0);
+  return Buffer.concat([len, tag, data, crc]);
+}
+
+// 真实可解码 RGB PNG, 四边各一条不同颜色标记 (顶红、底蓝、左黄、右绿), 四角附近另加黑点.
+function makeTestPng(width, height) {
+  const edge = Math.max(4, Math.round(Math.min(width, height) * 0.04));
+  const stride = width * 3 + 1;
+  const raw = Buffer.alloc(stride * height);
+  const colors = {
+    top: [220, 40, 40], bottom: [40, 120, 220], left: [240, 190, 40],
+    right: [40, 170, 100], body: [245, 245, 245], mark: [20, 20, 20],
+  };
+  for (let y = 0; y < height; y++) {
+    const row = y * stride;
+    raw[row] = 0;
+    for (let x = 0; x < width; x++) {
+      let c = colors.body;
+      if (y < edge) c = colors.top;
+      else if (y >= height - edge) c = colors.bottom;
+      if (x < edge) c = colors.left;
+      else if (x >= width - edge) c = colors.right;
+      if ((x === edge + 2 || x === width - edge - 3) && (y === edge + 2 || y === height - edge - 3)) c = colors.mark;
+      const p = row + 1 + x * 3;
+      raw[p] = c[0]; raw[p + 1] = c[1]; raw[p + 2] = c[2];
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', deflateSync(raw)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+async function settleFrames(page) {
+  await page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  await sleep(80);
+}
+
+async function scrollPaperTo(page, scrollerSelector, prefix, offset) {
+  const result = await page.evaluate(`(() => {
+    const scroller = document.querySelector(${JSON.stringify(scrollerSelector)});
+    const doc = scroller && scroller.querySelector('.cb-paper');
+    if (!scroller || !doc) throw new Error('paper missing for scroll');
+    const bar = scroller.closest('#cb-preview')
+      ? document.querySelector('#cb-preview .paper-bar')
+      : document.querySelector('.desk-bar .paper-bar');
+    const target = [...doc.querySelectorAll('p,pre,li,tr,h1,h2,h3,h4,h5,h6')]
+      .find(el => el.textContent.trim().startsWith(${JSON.stringify(prefix)}));
+    if (!target || !bar) throw new Error('target paragraph missing: ' + ${JSON.stringify(prefix)});
+    const line = bar.getBoundingClientRect().bottom + scroller.clientHeight / 3;
+    const sr = scroller.getBoundingClientRect();
+    const targetTop = target.getBoundingClientRect().top - sr.top + scroller.scrollTop;
+    const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const top = Math.max(0, Math.min(max, targetTop + ${offset} - (line - sr.top)));
+    scroller.scrollTop = top;
+    return { top, max };
+  })()`);
+  await sleep(220);
+  return result;
+}
+
+async function paperLineMetrics(page, scrollerSelector) {
+  return page.evaluate(`(() => {
+    const scroller = document.querySelector(${JSON.stringify(scrollerSelector)});
+    const doc = scroller && scroller.querySelector('.cb-paper');
+    if (!scroller || !doc) return { missing: true };
+    const bar = scroller.closest('#cb-preview')
+      ? document.querySelector('#cb-preview .paper-bar')
+      : document.querySelector('.desk-bar .paper-bar');
+    const root = doc.querySelector('.cb-doc-content') || doc;
+    const rr = root.getBoundingClientRect();
+    const line = bar.getBoundingClientRect().bottom + scroller.clientHeight / 3;
+    const hit = document.elementFromPoint(rr.left + rr.width / 2, line)
+      ?.closest('p,pre,li,tr,h1,h2,h3,h4,h5,h6');
+    const rect = hit?.getBoundingClientRect();
+    const firstP = doc.querySelector('p');
+    return {
+      text: hit ? hit.textContent.trim().slice(0, 4) : null,
+      offset: rect ? line - rect.top : null,
+      line,
+      scroll: scroller.scrollTop,
+      width: firstP ? firstP.getBoundingClientRect().width : null,
+      fontSize: getComputedStyle(doc).fontSize,
+      lineHeight: parseFloat(getComputedStyle(doc).lineHeight),
+    };
+  })()`);
+}
+
+async function waitPreviewImage(page, scrollerSelector) {
+  await waitFor(() => page.evaluate(`(() => {
+    const scope = document.querySelector(${JSON.stringify(scrollerSelector)});
+    const img = scope && scope.querySelector('.cb-fragment > img');
+    return !!img && img.complete && img.naturalWidth > 0 && img.getClientRects().length > 0;
+  })()`), 'preview image decoded');
+  await settleFrames(page);
+}
+
+async function imageMetrics(page, scrollerSelector) {
+  return page.evaluate(`(() => {
+    const scope = document.querySelector(${JSON.stringify(scrollerSelector)});
+    const img = scope && scope.querySelector('.cb-fragment > img');
+    if (!img) return { missing: true };
+    const cr = scope.getBoundingClientRect();
+    const r = img.getBoundingClientRect();
+    const style = getComputedStyle(img);
+    const naturalRatio = img.naturalWidth / img.naturalHeight;
+    return {
+      natural: [img.naturalWidth, img.naturalHeight],
+      complete: img.complete,
+      rect: [r.left, r.top, r.width, r.height],
+      content: [cr.left, cr.top, cr.width, cr.height],
+      inside: r.left >= cr.left - 0.5 && r.top >= cr.top - 0.5 &&
+        r.right <= cr.right + 0.5 && r.bottom <= cr.bottom + 0.5,
+      ratioDiff: Math.abs((r.width / r.height) - naturalRatio),
+      fits: scope.scrollWidth <= scope.clientWidth + 1 &&
+        scope.scrollHeight <= scope.clientHeight + 1 &&
+        scope.scrollLeft === 0 && scope.scrollTop === 0,
+      scroll: [scope.scrollWidth, scope.clientWidth, scope.scrollHeight, scope.clientHeight,
+        scope.scrollLeft, scope.scrollTop],
+      noUpscale: r.width <= img.naturalWidth + 0.5 && r.height <= img.naturalHeight + 0.5,
+      objectFit: style.objectFit,
+      directFragmentChild: img.parentElement.classList.contains('cb-fragment'),
+    };
+  })()`);
+}
+
+function imageFits(m, width, height) {
+  return !!m && !m.missing && m.complete &&
+    m.natural[0] === width && m.natural[1] === height &&
+    m.directFragmentChild && m.objectFit === 'contain' &&
+    m.inside && m.ratioDiff <= 0.01 && m.fits && m.noUpscale;
+}
 
 /* ---------- 无 JS 工具 (脚本执行禁用后仅 DOM/Input/Page 域可用) ---------- */
 
@@ -2013,7 +2171,16 @@ await runScenario('A2 preview panel: split, opened/selected independent, view/de
 await runScenario('A3 mobile: two-line list, two-column grid, bottom sheets, full-screen preview and return', async () => {
   const mob = join(fixture, 'mobile');
   mkdirSync(mob, { recursive: true });
-  for (let i = 0; i < 18; i++) writeFileSync(join(mob, `item-${String(i).padStart(2, '0')}.md`), `# M${i}\n\nmobile text ${i}.\n`);
+  // 固定跨年样本时间: 本地中午, 避开时区/夏令时边界; 断言产品显示的实际格式化时间而非年份正则.
+  const fixedMtime = new Date(2020, 4, 17, 12, 30, 0);
+  const fixedStamp = `${fixedMtime.getFullYear()}-${pad2(fixedMtime.getMonth() + 1)}-` +
+    `${pad2(fixedMtime.getDate())} ${pad2(fixedMtime.getHours())}:${pad2(fixedMtime.getMinutes())}`;
+  for (let i = 0; i < 18; i++) {
+    const itemPath = join(mob, `item-${String(i).padStart(2, '0')}.md`);
+    writeFileSync(itemPath, `# M${i}\n\nmobile text ${i}.\n`);
+    utimesSync(itemPath, fixedMtime, fixedMtime);
+  }
+  const item0Bytes = Buffer.byteLength('# M0\n\nmobile text 0.\n', 'utf8');
   const { page, pageErrors } = await fresh(390, 844, false, true);
   await page.goto(BASE + '/mobile?sort=Name:Asc&hidden=0');
   await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded=\"mobile/item-00.md\"]')"), 'mobile list ready');
@@ -2106,6 +2273,7 @@ await runScenario('A3 mobile: two-line list, two-column grid, bottom sheets, ful
       overflow: document.documentElement.scrollWidth <= innerWidth + 1,
       eyeOpacity: getComputedStyle(card.querySelector('.cb-row-eye')).opacity,
       moreH: card.querySelector('.cb-row-more').offsetHeight,
+      tileDate: card.querySelector('.cb-tiledate')?.textContent.trim(),
     };
   })()`);
   await page.click('#cb-view-grid .cb-grid-item[data-native-path-encoded="mobile/item-00.md"] .cb-picture');
@@ -2114,7 +2282,7 @@ await runScenario('A3 mobile: two-line list, two-column grid, bottom sheets, ful
   await waitFor(() => page.evaluate("document.getElementById('cb-preview').hidden"), 'mobile grid preview closed');
   rmSync(mob, { recursive: true, force: true });
   const ok = list.topH < 120 && list.pathRow && list.rowH >= 60 && list.rowH <= 72 &&
-    list.fine && /2026-\d\d-\d\d/.test(list.fine) && list.fineDisplay === 'block' &&
+    list.fine === `${item0Bytes} B · ${fixedStamp}` && list.fineDisplay === 'block' &&
     list.eyeOpacity === '1' && list.eyeH >= 40 && list.moreH >= 40 &&
     list.footerHints === 'none' && list.counts === 'none' &&
     sheet.pos === 'fixed' && sheet.left <= 9 && sheet.right <= 9 && sheet.bottom <= 9 &&
@@ -2129,7 +2297,7 @@ await runScenario('A3 mobile: two-line list, two-column grid, bottom sheets, ful
     actions.pos === 'fixed' && actions.bottom <= 9 && actions.left <= 9 && actions.right <= 9 &&
     actions.minH >= 44 && actions.labels.some(t => t.includes('新标签')) &&
     grid.cols === 2 && grid.cardW > 150 && grid.overflow && grid.eyeOpacity === '1' && grid.moreH >= 38 &&
-    pageErrors.length === 0;
+    grid.tileDate === `· ${fixedStamp}` && pageErrors.length === 0;
   rec('A3 mobile: two-line list, two-column grid, bottom sheets, full-screen preview and return', ok,
     JSON.stringify({ list, sheet, scrollBefore, preview, actions, backState, grid, errors: pageErrors }));
 });
@@ -2233,12 +2401,38 @@ await runScenario('A5 4K DPR 1.5 grid 9->4 columns and 17px paper 1360', async (
     panelW: document.getElementById('cb-preview').getBoundingClientRect().width,
     overflow: document.documentElement.scrollWidth <= innerWidth + 1,
   }))()`);
-  // 独立阅读/书桌纸面: 17px 正文可达 1360px (默认 80em)，侧栏目录 210px.
+  // 列表/网格预览正文: 4K/150% 下 17px 正文仍为 1360px (不只量书桌).
   const paperDir = join(fixture, 'paper4k');
   mkdirSync(paperDir, { recursive: true });
   const text = Array.from({ length: 80 }, (_, i) => `${i} ${'一段足够换行的文字。'.repeat(20)}`).join('\n\n');
   writeFileSync(join(paperDir, 'chapter.md'), '# Chapter\n\n' + text);
+  await page.click('[data-cb-preview-toggle]');
+  await waitFor(() => page.evaluate("document.getElementById('cb-preview').hidden"), '4k preview closed');
+  await page.goto(BASE + '/paper4k?sort=Name:Asc&hidden=0');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-grid .cb-grid-item[data-native-path-encoded=\"paper4k/chapter.md\"]')"), '4k grid chapter');
+  await page.click('#cb-view-grid .cb-grid-item[data-native-path-encoded="paper4k/chapter.md"] .cb-picture');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-preview-content .cb-paper p') && !document.getElementById('cb-preview').hidden"), '4k grid preview paper');
+  await settleFrames(page);
+  const gridPreviewPaper = await page.evaluate(`(() => ({
+    width: document.querySelector('#cb-preview-content .cb-paper p').getBoundingClientRect().width,
+    fontSize: getComputedStyle(document.querySelector('#cb-preview-content .cb-paper')).fontSize,
+    overflow: document.documentElement.scrollWidth <= innerWidth + 1,
+    panelOpen: !document.getElementById('cb-preview').hidden,
+  }))()`);
+  await page.click('[data-cb-view="list"]');
+  await waitFor(() => page.evaluate("!document.querySelector('#cb-view-list').hidden && !!document.querySelector('#cb-preview-content .cb-paper p')"), '4k list preview paper');
+  await settleFrames(page);
+  const listPreviewPaper = await page.evaluate(`(() => ({
+    width: document.querySelector('#cb-preview-content .cb-paper p').getBoundingClientRect().width,
+    fontSize: getComputedStyle(document.querySelector('#cb-preview-content .cb-paper')).fontSize,
+    overflow: document.documentElement.scrollWidth <= innerWidth + 1,
+    panelOpen: !document.getElementById('cb-preview').hidden,
+  }))()`);
+  await page.click('[data-cb-preview-toggle]');
+  await waitFor(() => page.evaluate("document.getElementById('cb-preview').hidden"), '4k list preview closed');
+  // 独立阅读/书桌纸面: 17px 正文可达 1360px (默认 80em)，侧栏目录 210px.
   await page.evaluate("localStorage.setItem('cb-browse-view','desk')");
+  await page.goto(BASE + '/?sort=Name:Asc&hidden=0');
   await page.goto(BASE + '/paper4k?sort=Name:Asc&hidden=0');
   await waitFor(() => page.evaluate("!!document.querySelector('.desk-row[title=\"chapter.md\"]')"), '4k paper row');
   await page.click('.desk-row[title="chapter.md"]');
@@ -2255,12 +2449,417 @@ await runScenario('A5 4K DPR 1.5 grid 9->4 columns and 17px paper 1360', async (
     };
   })()`);
   rmSync(paperDir, { recursive: true, force: true });
+  const previewOk = (m) => m.panelOpen && m.width === 1360 && m.fontSize === '17px' && m.overflow;
   const ok = full === 9 && split.cols === 4 && split.mainW <= 48 * 2560 / 100 &&
     split.panelW > split.mainW && split.overflow &&
+    previewOk(gridPreviewPaper) && previewOk(listPreviewPaper) &&
     paper.width === 1360 && paper.fontSize === '17px' && paper.toc === 210 &&
     paper.barInToolbar && paper.overflow && pageErrors.length === 0;
   rec('A5 4K DPR 1.5 grid 9->4 columns and 17px paper 1360', ok,
-    JSON.stringify({ full, split, paper, errors: pageErrors }));
+    JSON.stringify({ full, split, gridPreviewPaper, listPreviewPaper, paper, errors: pageErrors }));
+});
+
+/* =====================================================================
+ * A8 跨视图续读: 打开文件 + 段落锚点/块内相对位置; Markdown 与 Org 双向.
+ * ===================================================================== */
+function makeResumeFixture(format) {
+  const dirName = `resume-${format}`;
+  const dir = join(fixture, dirName);
+  mkdirSync(dir, { recursive: true });
+  const sentence = '在山与海之间有一条不长的小路。沿着石阶向前走，能看到潮水慢慢退去，浅滩上的水鸟也渐渐多了起来。';
+  for (const name of ['01', '02', '03']) {
+    const paras = [];
+    for (let i = 1; i <= 80; i++) paras.push(`P${String(i).padStart(3, '0')} ${sentence.repeat(4)}`);
+    writeFileSync(join(dir, `${name}.${format}`), paras.join('\n\n') + '\n');
+  }
+  return dirName;
+}
+
+for (const format of ['md', 'org']) {
+  await runScenario(`A8 reading anchor across list/grid/desk (${format}): opened 01, selected 02, P020→P045`, async () => {
+    const dirName = makeResumeFixture(format);
+    const enc01 = `${dirName}/01.${format}`;
+    const enc02 = `${dirName}/02.${format}`;
+    const name01 = `01.${format}`;
+    const name02 = `02.${format}`;
+    const { page, pageErrors } = await fresh(1440, 900);
+    await page.goto(BASE + `/${dirName}?sort=Name:Asc&hidden=0`);
+    await waitFor(() => page.evaluate(`!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded="${enc01}"]')`), 'resume list ready');
+    const len0 = await page.evaluate('history.length');
+    // 列表点 01 空白选中, 再按 P 预览 01.
+    await page.click(`#cb-view-list tr.cb-row[data-native-path-encoded="${enc01}"] td:nth-child(2)`);
+    await waitFor(() => page.evaluate(`history.state.cb.selected === ${JSON.stringify(enc01)}`), '01 selected');
+    await pressKey(page, 'p', 'KeyP', 80);
+    await waitFor(() => page.evaluate(`(() => {
+      const p = document.getElementById('cb-preview');
+      return p && !p.hidden && p.querySelector('.cb-paper')?.textContent.includes('P080') &&
+        document.getElementById('cb-preview-title')?.textContent.trim() === ${JSON.stringify(enc01)};
+    })()`), '01 preview open');
+    await settleFrames(page);
+    const scrollList = await scrollPaperTo(page, '#cb-preview-content', 'P020', 15);
+    const listPos = await paperLineMetrics(page, '#cb-preview-content');
+    await page.evaluate("window.__resumeDoc = document.querySelector('#cb-preview-content .cb-paper')");
+    // 选中 02: 只移选, 不换预览正文.
+    await pressKey(page, 'j', 'KeyJ', 74);
+    await waitFor(() => page.evaluate(`history.state.cb.selected === ${JSON.stringify(enc02)} && history.state.cb.opened === ${JSON.stringify(enc01)}`), '02 selected, 01 still opened');
+    const afterJ = await paperLineMetrics(page, '#cb-preview-content');
+    const jState = await page.evaluate(`(() => ({
+      selected: document.querySelector('#cb-view-list .cb-selected')?.title,
+      opened: document.querySelector('#cb-view-list .cb-opened')?.title,
+      title: document.getElementById('cb-preview-title')?.textContent.trim(),
+      sameDoc: document.querySelector('#cb-preview-content .cb-paper') === window.__resumeDoc,
+      len: history.length,
+    }))()`);
+    // V 切到网格: 原位切换, 不换文档/不增历史/阅读线仍是 P020.
+    await pressKey(page, 'v', 'KeyV', 86);
+    await waitFor(() => page.evaluate("!document.querySelector('#cb-view-grid').hidden"), 'grid after V');
+    await settleFrames(page);
+    const gridPos = await paperLineMetrics(page, '#cb-preview-content');
+    const gridState = await page.evaluate(`(() => ({
+      selected: document.querySelector('#cb-view-grid .cb-selected')?.title,
+      opened: document.querySelector('#cb-view-grid .cb-opened')?.title,
+      title: document.getElementById('cb-preview-title')?.textContent.trim(),
+      sameDoc: document.querySelector('#cb-preview-content .cb-paper') === window.__resumeDoc,
+      len: history.length,
+      href: location.href,
+    }))()`);
+    // 去书桌: 可信完整页交接, 仍是 01 打开、02 选中, 阅读线回到 P020 同一相对位置.
+    const loadedDesk = waitForLoad(page);
+    await page.click('[data-cb-view="desk"]');
+    await loadedDesk;
+    await waitFor(() => page.evaluate(`(() => {
+      const body = document.querySelector('.desk-content .cb-paper');
+      const sel = document.querySelector('.desk-list .desk-row.cb-selected');
+      const open = document.querySelector('.desk-list .desk-row.cb-opened');
+      return !!body && body.textContent.includes('P080') &&
+        sel?.title === ${JSON.stringify(name02)} && open?.title === ${JSON.stringify(name01)} &&
+        open.querySelector('.cb-pin')?.textContent.trim() === '阅读中';
+    })()`), 'desk handoff ready');
+    await settleFrames(page);
+    const deskPos = await paperLineMetrics(page, '.desk-content');
+    const deskState = await page.evaluate(`(() => ({
+      opened: history.state.cb.opened, selected: history.state.cb.selected, view: history.state.cb.view,
+      selectedRow: document.querySelector('.desk-list .desk-row.cb-selected')?.title,
+      openedRow: document.querySelector('.desk-list .desk-row.cb-opened')?.title,
+      pin: document.querySelector('.desk-list .desk-row.cb-opened .cb-pin')?.textContent.trim(),
+      len: history.length, href: location.href,
+      title: document.getElementById('desk-title')?.textContent.trim(),
+    }))()`);
+    // 反向: 书桌滚到 P045 (不同段落), 切回列表/网格不能沿用去程旧值.
+    await scrollPaperTo(page, '.desk-content', 'P045', 8);
+    const deskMoved = await paperLineMetrics(page, '.desk-content');
+    const loadedList = waitForLoad(page);
+    await page.click('.cb-desk-shell [data-cb-view="list"]');
+    await loadedList;
+    await waitFor(() => page.evaluate(`(() => {
+      const p = document.getElementById('cb-preview');
+      return p && !p.hidden && p.querySelector('.cb-paper')?.textContent.includes('P080') &&
+        document.querySelector('#cb-view-list .cb-selected')?.title === ${JSON.stringify(name02)} &&
+        document.querySelector('#cb-view-list .cb-opened')?.title === ${JSON.stringify(name01)};
+    })()`), 'back to list preview');
+    await settleFrames(page);
+    const listBack = await paperLineMetrics(page, '#cb-preview-content');
+    const listBackState = await page.evaluate(`(() => ({
+      opened: history.state.cb.opened, selected: history.state.cb.selected, view: history.state.cb.view,
+      title: document.getElementById('cb-preview-title')?.textContent.trim(),
+      len: history.length, href: location.href,
+    }))()`);
+    await pressKey(page, 'v', 'KeyV', 86);
+    await waitFor(() => page.evaluate("!document.querySelector('#cb-view-grid').hidden"), 'grid back');
+    await settleFrames(page);
+    const gridBack = await paperLineMetrics(page, '#cb-preview-content');
+    // 历史/存储/URL 不保存正文段落文字或权限 token.
+    const privacy = await page.evaluate(`(() => {
+      const stateText = JSON.stringify(history.state || null);
+      const offsets = Object.keys(localStorage)
+        .filter(k => k.startsWith('cb-offset:'))
+        .map(k => localStorage.getItem(k)).join('|');
+      const token = document.querySelector('meta[name="cb-native-open-token"]')?.getAttribute('content') || '';
+      const checks = [stateText, offsets, location.href];
+      return {
+        hasBody: checks.some(s => s.includes('在山与海之间') || s.includes('P020') || s.includes('P045')),
+        hasToken: !!token && checks.some(s => s.includes(token)),
+        offsetSample: offsets.slice(0, 160),
+        hasNativeTokenMeta: !!token,
+      };
+    })()`);
+    rmSync(join(fixture, dirName), { recursive: true, force: true });
+    const near = (pos, text, expected) => !pos.missing && pos.text === text &&
+      Math.abs(pos.offset - expected) <= pos.lineHeight;
+    const ok = near(listPos, 'P020', 15) && near(afterJ, 'P020', 15) && near(gridPos, 'P020', 15) &&
+      near(deskPos, 'P020', 15) && near(deskMoved, 'P045', 8) &&
+      near(listBack, 'P045', 8) && near(gridBack, 'P045', 8) &&
+      jState.selected === name02 && jState.opened === name01 &&
+      jState.title === enc01 && jState.sameDoc && jState.len === len0 &&
+      gridState.selected === name02 && gridState.opened === name01 &&
+      gridState.title === enc01 && gridState.sameDoc && gridState.len === len0 &&
+      gridState.href === listBackState.href &&
+      deskState.opened === enc01 && deskState.selected === enc02 &&
+      deskState.view === 'desk' && deskState.selectedRow === name02 &&
+      deskState.openedRow === name01 && deskState.pin === '阅读中' &&
+      deskState.len === len0 && deskState.href === gridState.href &&
+      listBackState.opened === enc01 && listBackState.selected === enc02 &&
+      listBackState.view === 'list' && listBackState.title === enc01 &&
+      listBackState.len === len0 && !privacy.hasBody && !privacy.hasToken &&
+      pageErrors.length === 0;
+    rec(`A8 reading anchor across list/grid/desk (${format})`, ok,
+      JSON.stringify({ scrollList, listPos, afterJ, jState, gridPos, gridState, deskPos, deskState, deskMoved, listBack, listBackState, gridBack, privacy, errors: pageErrors }));
+  });
+}
+
+await runScenario('A8b legacy offset, invalid anchor and changed content fall back safely', async () => {
+  const dirName = makeResumeFixture('md');
+  const { page, pageErrors } = await fresh(1440, 900);
+  await page.goto(BASE + `/${dirName}?sort=Name:Asc&hidden=0`);
+  await waitFor(() => page.evaluate(`!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded="${dirName}/01.md"]')`), 'fallback list ready');
+  const openPreview = async (label) => {
+    await page.click(`tr.cb-row[data-native-path-encoded="${dirName}/01.md"] [data-cb-action="preview"]`);
+    await waitFor(() => page.evaluate(`(() => {
+      const p = document.getElementById('cb-preview');
+      return p && !p.hidden && p.querySelector('.cb-paper')?.textContent.includes('P080');
+    })()`), label);
+    await settleFrames(page);
+  };
+  const closePreview = async () => {
+    await pressKey(page, 'Escape', 'Escape', 27);
+    await waitFor(() => page.evaluate("document.getElementById('cb-preview').hidden"), 'preview closed');
+  };
+  // 1. 旧版纯像素偏好 (数字字符串) 按像素恢复.
+  await page.evaluate(`localStorage.setItem('cb-offset:${dirName}/01.md', '600')`);
+  await openPreview('legacy pixel preview');
+  const legacy = await page.evaluate(`(() => {
+    const s = document.getElementById('cb-preview-content');
+    const doc = s.querySelector('.cb-paper');
+    return { scroll: s.scrollTop, hasPaper: !!doc, width: doc?.querySelector('p')?.getBoundingClientRect().width };
+  })()`);
+  await closePreview();
+  // 2. 锚点无效但仍有像素回退: 使用 y, 不报错.
+  await page.evaluate(`localStorage.setItem('cb-offset:${dirName}/01.md', JSON.stringify({ v: 1, y: 320, a: { p: [99999], d: 4 } }))`);
+  await openPreview('invalid anchor preview');
+  const invalidAnchor = await page.evaluate(`(() => {
+    const s = document.getElementById('cb-preview-content');
+    return { scroll: s.scrollTop, hasPaper: !!s.querySelector('.cb-paper'), error: !!s.querySelector('[data-cb-preview-error]') };
+  })()`);
+  await closePreview();
+  // 3. 存储内容损坏: 忽略并回到顶部.
+  await page.evaluate(`localStorage.setItem('cb-offset:${dirName}/01.md', '{not-json')`);
+  await openPreview('malformed preference preview');
+  const malformed = await page.evaluate(`(() => {
+    const s = document.getElementById('cb-preview-content');
+    return { scroll: s.scrollTop, hasPaper: !!s.querySelector('.cb-paper') };
+  })()`);
+  await closePreview();
+  // 4. 文件内容变化 (80 段缩成 3 段): 锚点失效, 安全回退且不报错.
+  await page.evaluate("localStorage.setItem('cb-browse-view', 'desk')");
+  await page.goto(BASE + '/?sort=Name:Asc&hidden=0');
+  await page.goto(BASE + `/${dirName}?sort=Name:Asc&hidden=0`);
+  await waitFor(() => page.evaluate(`!!document.querySelector('.desk-row[title="02.md"]')`), 'desk fallback ready');
+  await page.click('.desk-row[title="02.md"]');
+  await waitFor(() => page.evaluate("!!document.querySelector('.desk-content .cb-paper p')"), 'desk long doc open');
+  await scrollPaperTo(page, '.desk-content', 'P060', 10);
+  const beforeChange = await paperLineMetrics(page, '.desk-content');
+  writeFileSync(join(fixture, dirName, '02.md'), '# Short\n\nP001 new.\n\nP002 new.\n\nP003 new.\n');
+  await sleep(80);
+  await page.click('#desk-refresh');
+  await waitFor(() => page.evaluate("!!document.querySelector('#desk-update:not([hidden]) button')"), 'desk update banner');
+  await page.click('#desk-update button');
+  await waitFor(() => page.evaluate(`(() => {
+    const doc = document.querySelector('.desk-content .cb-paper');
+    return doc && doc.textContent.includes('P003 new.') && !doc.textContent.includes('P080');
+  })()`), 'desk short doc loaded');
+  await settleFrames(page);
+  const contentChange = await page.evaluate(`(() => {
+    const s = document.querySelector('.desk-content');
+    const doc = s.querySelector('.cb-paper');
+    return {
+      scroll: s.scrollTop, paragraphs: doc.querySelectorAll('p').length,
+      error: s.textContent.includes('无法预览'), text: doc.textContent.includes('P001 new.'),
+    };
+  })()`);
+  // 5. 无效快照锚点: 历史快照被安全忽略, 不重定向/不报错.
+  await page.evaluate("localStorage.setItem('cb-browse-view', 'list')");
+  await page.goto(BASE + '/?sort=Name:Asc&hidden=0');
+  await page.goto(BASE + `/${dirName}?sort=Name:Asc&hidden=0`);
+  await waitFor(() => page.evaluate(`!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded="${dirName}/01.md"]')`), 'list reset ready');
+  await page.evaluate(`(() => {
+    history.replaceState({ cb: { ...history.state.cb, anchor: { p: 'bad', d: 1 } } }, '');
+  })()`);
+  const loadedBad = waitForLoad(page);
+  await page.send('Page.reload');
+  await loadedBad;
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list') && document.querySelectorAll('#cb-view-list tr.cb-row').length > 0"), 'list after invalid snapshot');
+  const badSnapshot = await page.evaluate(`(() => ({
+    path: location.pathname, view: history.state.cb.view, opened: history.state.cb.opened,
+    previewOpen: !!document.querySelector('#cb-preview:not([hidden])'),
+    rows: document.querySelectorAll('#cb-view-list tr.cb-row').length,
+  }))()`);
+  rmSync(join(fixture, dirName), { recursive: true, force: true });
+  const ok = Math.abs(legacy.scroll - 600) <= 1 && legacy.hasPaper && legacy.width > 400 &&
+    Math.abs(invalidAnchor.scroll - 320) <= 1 && invalidAnchor.hasPaper && !invalidAnchor.error &&
+    malformed.scroll === 0 && malformed.hasPaper &&
+    beforeChange.text === 'P060' &&
+    contentChange.scroll <= 1 && contentChange.paragraphs === 3 &&
+    !contentChange.error && contentChange.text &&
+    badSnapshot.path === `/${dirName}` && badSnapshot.view === 'list' && badSnapshot.opened === null &&
+    !badSnapshot.previewOpen && badSnapshot.rows >= 3 && pageErrors.length === 0;
+  rec('A8b legacy offset, invalid anchor and changed content fall back safely', ok,
+    JSON.stringify({ legacy, invalidAnchor, malformed, beforeChange, contentChange, badSnapshot, errors: pageErrors }));
+});
+
+/* =====================================================================
+ * A9 图片预览: 横/竖/小图在列表、网格、书桌与手机全屏等比完整可见.
+ * ===================================================================== */
+function makeImageFixture() {
+  const dirName = 'images';
+  const dir = join(fixture, dirName);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'wide.png'), makeTestPng(1600, 700));
+  writeFileSync(join(dir, 'tall.png'), makeTestPng(700, 1600));
+  writeFileSync(join(dir, 'small.png'), makeTestPng(120, 60));
+  writeFileSync(join(dir, 'with-image.md'), '# 文中图\n\n![wide](/images/wide.png)\n\n段落。\n');
+  return dirName;
+}
+
+await runScenario('A9 image preview: wide/tall/small fit proportionally in list/grid/desk and mobile', async () => {
+  const dirName = makeImageFixture();
+  const { page, pageErrors } = await fresh(1440, 900);
+  await page.goto(BASE + `/${dirName}?sort=Name:Asc&hidden=0`);
+  await waitFor(() => page.evaluate(`!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded="${dirName}/wide.png"]')`), 'images list ready');
+  const closeDesktop = async () => {
+    await page.click('[data-cb-preview-toggle]');
+    await waitFor(() => page.evaluate("document.getElementById('cb-preview').hidden"), 'desktop preview closed');
+  };
+  // 列表预览: 横图 / 竖图 / 小图.
+  await page.click(`tr.cb-row[data-native-path-encoded="${dirName}/wide.png"] [data-cb-action="preview"]`);
+  await waitPreviewImage(page, '#cb-preview-content');
+  const listWide = await imageMetrics(page, '#cb-preview-content');
+  await closeDesktop();
+  await page.click(`tr.cb-row[data-native-path-encoded="${dirName}/tall.png"] [data-cb-action="preview"]`);
+  await waitPreviewImage(page, '#cb-preview-content');
+  const listTall = await imageMetrics(page, '#cb-preview-content');
+  await closeDesktop();
+  await page.click(`tr.cb-row[data-native-path-encoded="${dirName}/small.png"] [data-cb-action="preview"]`);
+  await waitPreviewImage(page, '#cb-preview-content');
+  const listSmall = await imageMetrics(page, '#cb-preview-content');
+  await closeDesktop();
+  // 网格缩略图维持原裁切 (fill 卡片 + object-fit: cover), 不是完整画幅.
+  await page.click('[data-cb-view="grid"]');
+  await waitFor(() => page.evaluate(`(() => {
+    const img = document.querySelector('#cb-view-grid .cb-grid-item[data-native-path-encoded="${dirName}/wide.png"] img.cb-photo');
+    return !!img && img.complete && img.naturalWidth === 1600;
+  })()`), 'grid images');
+  await settleFrames(page);
+  const thumb = await page.evaluate(`(() => {
+    const card = document.querySelector('#cb-view-grid .cb-grid-item[data-native-path-encoded="${dirName}/wide.png"]');
+    const pic = card.querySelector('.cb-picture');
+    const img = pic.querySelector('img.cb-photo');
+    const pr = pic.getBoundingClientRect();
+    const r = img.getBoundingClientRect();
+    return {
+      objectFit: getComputedStyle(img).objectFit,
+      fills: Math.abs(r.width - pr.width) <= 1 && Math.abs(r.height - pr.height) <= 1,
+      renderedRatio: r.width / r.height,
+      naturalRatio: img.naturalWidth / img.naturalHeight,
+      natural: [img.naturalWidth, img.naturalHeight],
+    };
+  })()`);
+  // 网格预览: 横图 / 竖图.
+  await page.click(`#cb-view-grid .cb-grid-item[data-native-path-encoded="${dirName}/wide.png"] .cb-picture`);
+  await waitPreviewImage(page, '#cb-preview-content');
+  const gridWide = await imageMetrics(page, '#cb-preview-content');
+  await closeDesktop();
+  await page.click(`#cb-view-grid .cb-grid-item[data-native-path-encoded="${dirName}/tall.png"] .cb-picture`);
+  await waitPreviewImage(page, '#cb-preview-content');
+  const gridTall = await imageMetrics(page, '#cb-preview-content');
+  await closeDesktop();
+  // 调整可用区域 (1024x600): 仍完整等比显示, 不滚动.
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 600, deviceScaleFactor: 0, mobile: false });
+  await settleFrames(page);
+  await page.click(`#cb-view-grid .cb-grid-item[data-native-path-encoded="${dirName}/wide.png"] .cb-picture`);
+  await waitPreviewImage(page, '#cb-preview-content');
+  const resizedWide = await imageMetrics(page, '#cb-preview-content');
+  await closeDesktop();
+  await page.click(`#cb-view-grid .cb-grid-item[data-native-path-encoded="${dirName}/tall.png"] .cb-picture`);
+  await waitPreviewImage(page, '#cb-preview-content');
+  const resizedTall = await imageMetrics(page, '#cb-preview-content');
+  await closeDesktop();
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 0, mobile: false });
+  await settleFrames(page);
+  // 文中图保持原行为: .cb-doc img 自适应宽度, 不套用媒体 fragment 的 contain 规则.
+  await page.click('[data-cb-view="list"]');
+  await waitFor(() => page.evaluate(`!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded="${dirName}/with-image.md"]')`), 'doc image row');
+  await page.click(`tr.cb-row[data-native-path-encoded="${dirName}/with-image.md"] [data-cb-action="preview"]`);
+  await waitFor(() => page.evaluate(`(() => {
+    const img = document.querySelector('#cb-preview-content .cb-doc img');
+    return !!img && img.complete && img.naturalWidth === 1600 && img.naturalHeight === 700;
+  })()`), 'doc image decoded');
+  await settleFrames(page);
+  const docImage = await page.evaluate(`(() => {
+    const img = document.querySelector('#cb-preview-content .cb-doc img');
+    const doc = document.querySelector('#cb-preview-content .cb-doc');
+    const r = img.getBoundingClientRect();
+    const dr = doc.getBoundingClientRect();
+    const style = getComputedStyle(img);
+    return {
+      inDoc: !!img.closest('.cb-doc'), directFragmentChild: img.parentElement.classList.contains('cb-fragment'),
+      objectFit: style.objectFit, maxWidth: style.maxWidth,
+      width: r.width, height: r.height, docWidth: dr.width,
+      ratioDiff: Math.abs((r.width / r.height) - (1600 / 700)),
+    };
+  })()`);
+  await closeDesktop();
+  // 手机全屏预览: 横图 / 竖图, 以及旋转可用区域后.
+  const { page: mp, pageErrors: mErrors } = await fresh(390, 844, false, true);
+  await mp.goto(BASE + `/${dirName}?sort=Name:Asc&hidden=0`);
+  await waitFor(() => mp.evaluate(`!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded="${dirName}/wide.png"]')`), 'mobile images ready');
+  await mp.click(`tr.cb-row[data-native-path-encoded="${dirName}/wide.png"] [data-cb-action="preview"]`);
+  await waitPreviewImage(mp, '#cb-preview-content');
+  const mobileWide = await imageMetrics(mp, '#cb-preview-content');
+  const mobileBox = await mp.evaluate(`(() => {
+    const p = document.getElementById('cb-preview');
+    const r = p.getBoundingClientRect();
+    return { rect: [r.left, r.top, r.width, r.height], viewport: [innerWidth, innerHeight], panelOpen: document.body.classList.contains('cb-panel-open') };
+  })()`);
+  await mp.click('[data-cb-preview-back]');
+  await waitFor(() => mp.evaluate("document.getElementById('cb-preview').hidden"), 'mobile wide closed');
+  await mp.click(`tr.cb-row[data-native-path-encoded="${dirName}/tall.png"] [data-cb-action="preview"]`);
+  await waitPreviewImage(mp, '#cb-preview-content');
+  const mobileTall = await imageMetrics(mp, '#cb-preview-content');
+  await mp.send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 0, mobile: true });
+  await settleFrames(mp);
+  const mobileTallLandscape = await imageMetrics(mp, '#cb-preview-content');
+  await pressKey(mp, 'Escape', 'Escape', 27);
+  await waitFor(() => mp.evaluate("document.getElementById('cb-preview').hidden"), 'mobile tall closed');
+  // 书桌阅读区: 横图 / 竖图 / 小图.
+  const { page: dp, pageErrors: dErrors } = await fresh(1440, 900, true);
+  await dp.goto(BASE + `/${dirName}?sort=Name:Asc&hidden=0`);
+  await waitFor(() => dp.evaluate(`!!document.querySelector('.desk-row[title="wide.png"]')`), 'desk images ready');
+  await dp.click('.desk-row[title="wide.png"]');
+  await waitPreviewImage(dp, '.desk-content');
+  const deskWide = await imageMetrics(dp, '.desk-content');
+  await dp.click('.desk-row[title="tall.png"]');
+  await waitPreviewImage(dp, '.desk-content');
+  const deskTall = await imageMetrics(dp, '.desk-content');
+  await dp.click('.desk-row[title="small.png"]');
+  await waitPreviewImage(dp, '.desk-content');
+  const deskSmall = await imageMetrics(dp, '.desk-content');
+  rmSync(join(fixture, dirName), { recursive: true, force: true });
+  const ok = imageFits(listWide, 1600, 700) && imageFits(listTall, 700, 1600) && imageFits(listSmall, 120, 60) &&
+    thumb.objectFit === 'cover' && thumb.fills && thumb.natural[0] === 1600 && thumb.natural[1] === 700 &&
+    Math.abs(thumb.renderedRatio - thumb.naturalRatio) > 0.05 &&
+    imageFits(gridWide, 1600, 700) && imageFits(gridTall, 700, 1600) &&
+    imageFits(resizedWide, 1600, 700) && imageFits(resizedTall, 700, 1600) &&
+    docImage.inDoc && !docImage.directFragmentChild && docImage.objectFit === 'fill' &&
+    docImage.width > 0 && docImage.width <= docImage.docWidth + 1 && docImage.ratioDiff < 0.02 &&
+    imageFits(mobileWide, 1600, 700) && imageFits(mobileTall, 700, 1600) && imageFits(mobileTallLandscape, 700, 1600) &&
+    mobileBox.rect[0] === 0 && mobileBox.rect[1] === 0 && mobileBox.rect[2] === 390 && mobileBox.rect[3] === 844 &&
+    mobileBox.viewport[0] === 390 && mobileBox.viewport[1] === 844 && mobileBox.panelOpen &&
+    imageFits(deskWide, 1600, 700) && imageFits(deskTall, 700, 1600) && imageFits(deskSmall, 120, 60) &&
+    pageErrors.length === 0 && mErrors.length === 0 && dErrors.length === 0;
+  rec('A9 image preview: wide/tall/small fit proportionally in list/grid/desk and mobile', ok,
+    JSON.stringify({ listWide, listTall, listSmall, thumb, gridWide, gridTall, resizedWide, resizedTall,
+      docImage, mobileWide, mobileBox, mobileTall, mobileTallLandscape, deskWide, deskTall, deskSmall,
+      errors: [...pageErrors, ...mErrors, ...dErrors] }));
 });
 
 await runScenario('A6 desk unified shell: focus, locate current and topbar search', async () => {
