@@ -71,9 +71,10 @@ src/
   routes.rs    # axum 路由、ResponseMode、fragment/search/native-open 与安全响应出口
   assets.rs    # include_str! 内嵌前端资源
 assets/        # materialize.min.css / materialize.min.js（v2.3.3 社区分支，仅保留旧资源 URL 兼容，浏览页面不加载）
-               # + chapbook-theme.css（统一浏览壳、列表/网格、预览与移动端主题）
+               # + chapbook-theme.css（统一浏览壳、书桌布局、列表/网格、预览与移动端主题）
                # + chapbook-browser.js（浏览、共享规则/偏好、历史快照、预览面板渐进增强，无构建步骤）
-               # + chapbook-desk.js / .css（单层书桌）、chapbook-paper.js（共享阅读工具）
+               # + chapbook-desk.js（单层书桌交互）、chapbook-desk.css（纸面与独立阅读页工具栏）
+               # + chapbook-paper.js（共享阅读工具）
                # + chapbook-doc.css（`.cb-doc` 内容 + `.cb-doc-page` 页面双作用域）
                # + katex/（KaTeX 0.16.7 样式表 woff2 裁剪版 + 20 个 woff2 字体）
                # + mermaid.min.js（Mermaid 11.17.2 图表渲染，IIFE 单文件自包含构建；见 THIRD_PARTY_NOTICES）
@@ -98,16 +99,19 @@ tests/
    目录不按后缀分类；目录大小用 metadata.len()，不递归。完整目录、树 JSON、目录 fragment、
    搜索完整页/fragment 共用 `ListingOptions` 与比较器，不能让 JS 复制元信息排序。
    书桌用 `/__/tree?natural=1`，名称主键按数字段比较，可加 `group=0` 混排。仅 `natural=1` 启用，只有此时 `group=0` 才关闭六键分组。该响应附安全目录文本与条目修改时间/大小版本，版本只供刷新提示；目录读取失败返回 404，常规 `/__/tree` 请求仍返回空列表。
-4. 目录与搜索完整页共用统一浏览壳：顶栏含品牌、路径面包屑（目录页带上级箭头 `data-cb-parent`）、
-   书桌/列表/网格视图组、跨目录搜索 `details.cb-finder`（`#cb-search-q`）、刷新与「更多」
-   `details.cb-more`；不再生成 `../` 行。样式顺序固定为 `chapbook-doc.css` → `katex.min.css` →
-   `chapbook-theme.css`，不加载 Materialize 资源。服务端同时渲染列表 `#cb-view-list`（`<table>`
-   带 `<thead>`、表头排序箭头与 `data-cb-sort`）与网格 `#cb-view-grid`（`hidden`），每行/卡片带
-   `data-browser-entry`、`data-kind` 与可选 `data-native-path-encoded`。列表常显名称（拆成
-   `.cb-name-stem`/`.cb-name-suffix`）、类型、大小、修改时间与 `.cb-extra` 访问/创建时间列；
-   每行有眼睛预览按钮与原生 `details.cb-item-menu`（预览、书桌/进入、定位、新标签、下载、本机打开）。
-   网格分 `.cb-shelf-folders` 与 `.cb-shelf-files`，图片走真实 `<img class="cb-photo">`，其余走
-   `.cb-papericon`。右侧 `aside#cb-preview` 默认 `hidden`，工具栏含回退、标题、纸面工具槽与动作区。
+4. 目录与搜索完整页共用统一浏览壳：顶栏含品牌、路径面包屑、上级箭头 `data-cb-parent`
+   （目录指向父目录，搜索指向根）、跨目录搜索 `details.cb-finder`（`#cb-search-q`）、刷新与「更多」
+   `details.cb-more`；目录视图组是书桌/列表/网格，搜索只提供列表/网格（JS 追加回根目录书桌入口）。
+   不再生成 `../` 行。样式顺序固定为 `chapbook-doc.css` → `katex.min.css` →
+   `chapbook-theme.css`，不加载 Materialize 资源。服务端同时渲染列表 `#cb-view-list` 与网格
+   `#cb-view-grid`（初始 `hidden`），每行/卡片带 `data-browser-entry`、`data-kind` 与可选
+   `data-native-path-encoded`。目录列表 `<table>` 带 `<thead>`、表头排序链接与 `data-cb-sort`；
+   搜索表格 `<thead>` 只有列名（含位置列），排序入口在工具条 `details.cb-sort`。列表常显名称
+   （拆成 `.cb-name-stem`/`.cb-name-suffix`）、类型、大小、修改时间（紧凑到分钟）与 `.cb-extra`
+   访问/创建时间列；每行有眼睛预览按钮与原生 `details.cb-item-menu`（预览、书桌/进入、定位、
+   新标签、下载、本机打开）。网格分 `.cb-shelf-folders` 与 `.cb-shelf-files`，图片走真实
+   `<img class="cb-photo">`，其余走 `.cb-papericon`。右侧 `aside#cb-preview` 默认 `hidden`，
+   工具栏含回退、标题、纸面工具槽与动作区。
 5. `.md` 经 comrak 0.54 纯 Rust 渲染（GFM 扩展 + footnotes/description lists + smart 排版）；
    `.org` 经 orgize 0.9 纯 Rust 渲染（`Org::parse` 内存解析，不会失败、无子进程、无超时兜底）。
    两者都自建 TOC（`<nav id="TOC">`，与标题锚点由**同一 slug 函数** `render::slugify` 生成；
@@ -207,10 +211,10 @@ tests/
     不 SPA、不进预览面板；服务端对 PDF 的 200/206 响应省略 sandbox 保证查看器可渲染。书桌用原文件 URL 内嵌 PDF，另提供新标签入口。
 15. 浏览视图为书桌、列表、网格；目录默认书桌，文件栏只列一层，打开文件不改变目录，切换目录和刷新不重载正文。
     `tree` 仅是旧偏好或历史输入。按 [ADR 0004](docs/adr/0004-retire-tree-view.md) 在读取时转换，保留 `/__/tree` 目录 JSON。
-    列表与网格不再永久双栏：默认单栏，眼睛/`P`/预览按钮按需在右侧打开 `#cb-preview`（桌面主区最宽 48%
-    且不超过 870px；≤760px 全屏覆盖并能返回原列表滚动位置与选中项）。列表与网格是同一批条目的两份 DOM：
+    列表与网格默认单栏，眼睛/`P`/预览按钮按需在右侧打开 `#cb-preview`（桌面分栏时主区最宽 48%
+    且不超过 870px，文件区随之重排；≤760px 全屏覆盖并能返回原列表滚动位置与选中项）。列表与网格是同一批条目的两份 DOM：
     选中/已打开状态只落在当前激活视图；选中（暖色）与已打开（墨绿 + pin）相互独立，重合优先已打开。
-    点击空白/方向键只移动选择，标题链接或 `Enter`/`o` 打开完整页，双击打开完整页；`v` 在列表/网格间原位切换，
+    点击空白/方向键只移动选择，标题链接或 `Enter` 当前页打开完整页，`o` 新标签打开，双击当前页打开完整页；`v` 在列表/网格间原位切换，
     不增历史；书桌与列表/网格之间走可信完整页交接，携带当前目录、选择、已打开文件与滚动，列表/网格恢复为预览。
     搜索页复用同一顶栏与列表/网格（含结果位置列/卡片路径），不提供书桌布局；JS 追加回根目录书桌的可达操作。
     列表常显名称/类型/大小/修改时间，额外访问/创建时间与紧凑密度只在主动切换时保存；筛选当前目录只在页内生效，
@@ -281,7 +285,7 @@ tests/
 | encoding_rs 0.8 + base64 0.22 | FB2 声明编码、书籍图片资产 | 严格解码，单图/总资产限额先于扩容 |
 | zip 8 | CBZ 索引与页读取 | 与 anydoc 共用版本，仅启用 deflate；受控目录快照初始化，保留库的 extra fields/CRC 处理 |
 | clap (derive) | CLI | `disable_help_flag`，`-h` 让给 `--host` |
-| chrono | 时间格式化 | `yyyy-MM-dd HH:mm:ss` 本地时区 |
+| chrono | 时间格式化 | `yyyy-MM-dd HH:mm:ss` 本地时区；浏览表格经 `compact_time` 紧凑显示到分钟 |
 | percent-encoding | href 编码 | 见安全不变量 |
 | serde | 树 JSON 端点序列化 | 本就在依赖树中（传递），显式声明为直接依赖；`derive` feature 供强类型 `Serialize` |
 | serde_json | 树 JSON 端点序列化 | `axum::Json` 强类型输出成功体与错误体，不手写 JSON 编码器；release 体积实测 +~48KB |

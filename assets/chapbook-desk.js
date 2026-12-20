@@ -201,13 +201,15 @@ function installDesk(api) {
     crumbs.scrollLeft = crumbs.scrollWidth;
   }
 
+  // 与服务端 render::entry_tone 保持同一分类表; 无点或点开头的名称没有扩展名.
   function entryTone(entry) {
-    const ext = entry.dir ? '' : entry.name.split('.').pop().toLowerCase();
     if (entry.dir) return 'folder';
+    const dot = entry.name.lastIndexOf('.');
+    const ext = dot > 0 ? entry.name.slice(dot + 1).toLowerCase() : '';
     if (ext === 'pdf') return 'pdf';
-    if (/^(png|jpe?g|gif|svg|webp|avif|ico)$/.test(ext)) return 'image';
-    if (/^(csv|tsv|xls|xlsx|ods)$/.test(ext)) return 'data';
-    if (/^(html?|xml|css|js|mjs|cjs|ts|rs|json|py|go|java|sh|yaml|yml|toml|nix)$/.test(ext)) return 'code';
+    if (/^(png|jpe?g|gif|webp|svg|avif|ico|bmp)$/.test(ext)) return 'image';
+    if (/^(csv|tsv|xls|xlsx|xlsm|xlsb|ods|numbers)$/.test(ext)) return 'data';
+    if (/^(html?|xml|css|js|mjs|cjs|ts|json|rs|py|go|java|c|h|cpp|hpp|sh|yaml|yml|toml|nix|svelte|vue|rb|php|kt|swift|dart|zig)$/.test(ext)) return 'code';
     if (ext === 'md') return 'md';
     if (ext === 'org') return 'org';
     if (/^(mp3|wav|flac|m4a|ogg|mp4|mov|mkv|webm)$/.test(ext)) return 'media';

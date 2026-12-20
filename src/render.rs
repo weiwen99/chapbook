@@ -178,8 +178,6 @@ const G_OPEN: &str = "M13 4h7v7m0-7L10 14m0-9H5q-2 0-2 2v12q0 2 2 2h12q2 0 2-2v-
 const G_DOWNLOAD: &str = "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5";
 const G_PANEL: &str = "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M14 4v16M6 8h5M6 12h4";
 const G_CLOCK: &str = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2";
-const G_KEYBOARD: &str =
-    "M2 5h20v14H2zM6 9h.1m4 0h.1m4 0h.1m4 0h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M9 15h6";
 const G_CROSS: &str = "M12 2v5m0 10v5M2 12h5m10 0h5M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0";
 
 fn u_icon_desk() -> Markup {
@@ -223,9 +221,6 @@ fn u_icon_panel() -> Markup {
 }
 fn u_icon_clock() -> Markup {
     ui_icon(G_CLOCK, "cb-ui-icon")
-}
-fn u_icon_keyboard() -> Markup {
-    ui_icon(G_KEYBOARD, "cb-ui-icon")
 }
 fn u_icon_cross() -> Markup {
     ui_icon(G_CROSS, "cb-ui-icon")
@@ -592,11 +587,6 @@ fn topbar(
                         data-cb-js-only hidden aria-pressed="false" {
                         (u_icon_clock())
                         span { "访问与创建时间" }
-                    }
-                    hr {}
-                    button type="button" class="cb-menu-item" data-cb-help data-cb-js-only hidden {
-                        (u_icon_keyboard())
-                        span { "快捷键与说明" }
                     }
                 }
             }
@@ -1025,7 +1015,10 @@ fn entry_row(
         .href()
         .map(|href| format!("{href}?{}", listing_query(options)));
     let fine = if is_search {
-        html! { (search_parent_markup(f)) }
+        html! {
+            (search_parent_markup(f)) " · " (f.human_size()) " · "
+            (compact_time(format_time(f.last_modified_time)))
+        }
     } else {
         html! { (f.human_size()) " · " (compact_time(format_time(f.last_modified_time))) }
     };
@@ -1065,7 +1058,16 @@ fn entry_row(
     }
 }
 
-/// 行/网格条目菜单 (真实链接与按钮; JS 只增强为弹层/底部菜单):
+/// PDF 条目的统一判定: 文件 (非目录) 且编码后缀为 ASCII 大小写不敏感 `.pdf`.
+/// 目录名 `folder.pdf` 与无 identity 的路径都不算.
+fn entry_is_pdf(f: &FileMeta) -> bool {
+    !f.is_directory
+        && f.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
+/// 行/网格条目菜单 (真实链接与动作按钮; JS 增强弹层定位、底部交互与动作执行):
 /// 预览 / 在书桌中打开 / 所在目录 / 新 tab / 下载 / 本机打开.
 /// display-only 行 (无 encoded) 不渲染任何 action 控件.
 fn entry_actions(f: &FileMeta, options: ListingOptions, native_token: Option<&str>) -> Markup {
@@ -1074,10 +1076,7 @@ fn entry_actions(f: &FileMeta, options: ListingOptions, native_token: Option<&st
     };
     let label = entry_label_text(f);
     let href_full = format!("/{encoded}?{}", listing_query(options));
-    let is_pdf = !f.is_directory
-        && f.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    let is_pdf = entry_is_pdf(f);
     let eye_title = if is_pdf {
         format!("在新标签打开 {label}")
     } else {
@@ -1099,7 +1098,7 @@ fn entry_actions(f: &FileMeta, options: ListingOptions, native_token: Option<&st
                     title="更多操作" {
                     (icon_dots("cb-ui-icon"))
                 }
-                div class="cb-menu-panel cb-item-menu-panel" role="menu"
+                div class="cb-menu-panel cb-item-menu-panel"
                     aria-label=(format!("{label} 的操作")) {
                     div.cb-menu-head {
                         bdi dir="auto" { (label) }
@@ -1205,10 +1204,7 @@ fn grid_item(
         .href()
         .map(|href| format!("{href}?{}", listing_query(options)));
     let img_src = is_image_entry(f).then(|| f.href()).flatten();
-    let is_pdf = !f.is_directory
-        && f.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    let is_pdf = entry_is_pdf(f);
     let body = if f.is_directory {
         html! {
             div.cb-folder-tile {

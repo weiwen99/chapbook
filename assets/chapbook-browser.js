@@ -11,7 +11,7 @@
  *
  * 浏览状态模型 (浏览视图控件计划 issue 04):
  * - desk/list/grid 只有一个真源 state.view; 独立阅读页 state.view === null,
- *   不是第四种浏览视图. 显示偏好 (cb-browse-view / cb-sort / cb-hidden) 只在
+ *   不是第四种浏览视图. 显示偏好 (cb-browse-view / cb-sort / cb-hidden / cb-density / cb-extra-cols) 只在
  *   用户操作控件时写入; 显式 URL、初始化规范化和历史恢复绝不回写偏好.
  * - 有效恢复快照优先; 冷访问按显式 URL > 偏好 > 默认. 内容安装键包含上下文、
  *   查询与显示规则版本 (文档正文不含规则), 只有一致且成功安装才可跳过重取;
@@ -1042,7 +1042,6 @@
       el.classList.remove('cb-selected', 'cb-opened');
       if (el.classList.contains('desk-row')) el.classList.remove('desk-target');
       el.removeAttribute('aria-current');
-      el.removeAttribute('aria-selected');
       el.querySelectorAll('.cb-pin[data-cb-state-pin]').forEach(function (node) { node.remove(); });
       if (el.hasAttribute('data-cb-base-label')) {
         el.setAttribute('aria-label', el.getAttribute('data-cb-base-label') || '');
@@ -1058,7 +1057,6 @@
       if (el.classList.contains('desk-row')) el.classList.toggle('desk-target', selected);
       el.classList.toggle('cb-opened', opened);
       if (opened) el.setAttribute('aria-current', 'true');
-      if (selected) el.setAttribute('aria-selected', 'true');
       if (!el.hasAttribute('data-cb-base-label')) {
         el.setAttribute('data-cb-base-label', el.getAttribute('aria-label') || el.getAttribute('title') || '');
       }
@@ -1389,6 +1387,12 @@
             throw new Error(res.status === 400 || res.status === 404 ? '目录不可用' : '读取失败 (' + res.status + ')');
           });
         }
+        // 同位置更新必须来自可信完整页: 校验响应头后再解析正文.
+        const contentType = (res.headers.get('Content-Type') || '').toLowerCase();
+        const xfo = (res.headers.get('X-Frame-Options') || '').toUpperCase();
+        if (!contentType.startsWith('text/html') || xfo !== 'DENY') {
+          throw new Error('无效的条目响应');
+        }
         return res.text();
       })
       .then(function (html) {
@@ -1523,8 +1527,12 @@
   }
 
   function contentKey(kind, encodedPath, query) {
-    const sortHidden = state.rules.sort + '|' + (state.rules.hidden ? '1' : '0');
-    return [kind, encodedPath, state.rules.sort, state.rules.hidden ? '1' : '0', query || '', sortHidden].join('|');
+    const parts = [kind, encodedPath, query || ''];
+    if (kind === 'directory' || kind === 'search') {
+      parts.push(state.rules.sort);
+      parts.push(state.rules.hidden ? '1' : '0');
+    }
+    return parts.join('|');
   }
 
   function setActionsEnabled(enabled) {
@@ -2436,52 +2444,6 @@
     showToast._timer = setTimeout(function () { toast.hidden = true; }, 2200);
   }
 
-  function closeHelp() {
-    const panelEl = $('.cb-help-panel');
-    if (panelEl) panelEl.remove();
-  }
-
-  function toggleHelp() {
-    if ($('.cb-help-panel')) {
-      closeHelp();
-      return;
-    }
-    const box = document.createElement('div');
-    box.className = 'cb-menu-panel cb-help-panel';
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-label', '快捷键与说明');
-    const title = document.createElement('h4');
-    title.textContent = '快捷键与说明';
-    const list = document.createElement('div');
-    list.className = 'cb-help-list';
-    [
-      ['J / K', '移动选择（不切换右侧文章）'],
-      ['Enter', '打开选中条目'],
-      ['P', '预览 / 收起选中条目'],
-      ['V', '列表与网格切换'],
-      ['/', '筛选当前范围或搜索'],
-      ['Backspace', '返回上级目录'],
-      ['Esc', '逐层关闭菜单、筛选与预览'],
-    ].forEach(function (pair) {
-      const row = document.createElement('div');
-      const key = document.createElement('kbd');
-      key.textContent = pair[0];
-      const text = document.createElement('span');
-      text.textContent = pair[1];
-      row.append(key, text);
-      list.append(row);
-    });
-    const note = document.createElement('p');
-    note.textContent = '预览在右侧按需打开；PDF 在新标签打开；本机打开只在本页有效。';
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'cb-btn';
-    close.setAttribute('data-cb-help-close', '');
-    close.textContent = '关闭';
-    box.append(title, list, note, close);
-    document.body.append(box);
-  }
-
   function wireDetails(root) {
     $$('details.cb-item-menu, details.cb-more, details.cb-sort, details.cb-finder', root || document)
       .forEach(function (d) {
@@ -2591,16 +2553,6 @@
         if (d.matches('.cb-more, .cb-sort, .cb-finder, .cb-item-menu') && !d.contains(target)) d.open = false;
       });
     }
-    const helpPanel = $('.cb-help-panel');
-    if (helpPanel) {
-      if (target.closest('[data-cb-help-close]')) {
-        closeHelp();
-        return;
-      }
-      if (!helpPanel.contains(target) && !target.closest('[data-cb-help]')) {
-        closeHelp();
-      }
-    }
     const openSheet = $('.cb-preview-toolbar.cb-actions-open');
     if (openSheet && !target.closest('.cb-preview-toolbar')) {
       openSheet.classList.remove('cb-actions-open');
@@ -2638,11 +2590,6 @@
     if (target.closest('[data-cb-clear-filter]')) {
       event.preventDefault();
       clearFilter();
-      return;
-    }
-    if (target.closest('[data-cb-help]')) {
-      event.preventDefault();
-      toggleHelp();
       return;
     }
     const viewBtn = target.closest('[data-cb-view]');
@@ -2835,11 +2782,6 @@
     const key = event.key;
     const target = event.target;
     if (key === 'Escape') {
-      if ($('.cb-help-panel')) {
-        closeHelp();
-        event.preventDefault();
-        return;
-      }
       const openSheet = $('.cb-preview-toolbar.cb-actions-open');
       if (openSheet) {
         openSheet.classList.remove('cb-actions-open');

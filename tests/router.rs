@@ -1532,7 +1532,7 @@ async fn non_utf8_basename_listed_without_anchor() {
     let body = body_string(res).await;
     assert!(
         body.contains(
-            r#"<td><bdi dir="auto">\xFFbad.txt</bdi><span class="cb-non-utf8">非 UTF-8 名称（仅显示）</span></td>"#
+            r#"<bdi class="cb-name-stem" dir="auto">\xFFbad</bdi><bdi class="cb-name-suffix" dir="auto">.txt</bdi><span class="cb-non-utf8">非 UTF-8 名称（仅显示）</span>"#
         ),
         "body: {body}"
     );
@@ -2860,7 +2860,9 @@ async fn search_escaped_label_query_finds_raw_byte_name_display_only() {
     let body = body_string(res).await;
 
     assert!(
-        body.contains(r#"<bdi dir="auto">\xFFbad.txt</bdi>"#),
+        body.contains(
+            r#"<bdi class="cb-name-stem" dir="auto">\xFFbad</bdi><bdi class="cb-name-suffix" dir="auto">.txt</bdi>"#
+        ),
         "body: {body}"
     );
     let chunk = body

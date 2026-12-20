@@ -2363,6 +2363,62 @@ await runScenario('A6 desk unified shell: focus, locate current and topbar searc
     JSON.stringify({ shell, reader, kept, located, search, errors: pageErrors }));
 });
 
+await runScenario('A7 listing and preview fetch failures expose retry and recover', async () => {
+  const { page, pageErrors } = await fresh(1440, 900);
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded=\"a.md\"]')"), 'list ready');
+  await page.evaluate(`(() => {
+    const orig = window.fetch.bind(window);
+    window.__fetchMode = '';
+    window.fetch = function (input, init) {
+      const u = typeof input === 'string' ? input : (input && input.url ? input.url : String(input));
+      if (window.__fetchMode === 'listing' && init && init.headers && init.headers.Accept === 'text/html' && !u.includes('fragment=1')) {
+        return Promise.resolve(new Response('boom', { status: 500, headers: { 'Content-Type': 'text/plain' } }));
+      }
+      if (window.__fetchMode === 'preview' && u.includes('fragment=1')) {
+        return Promise.resolve(new Response('boom', { status: 500, headers: { 'Content-Type': 'text/plain' } }));
+      }
+      return orig(input, init);
+    };
+  })()`);
+  await page.evaluate("window.__fetchMode = 'listing'");
+  await page.click('details.cb-sort > summary');
+  await page.click('details.cb-sort [data-cb-sort="Size:Desc"]');
+  await waitFor(() => page.evaluate("!!document.querySelector('[data-cb-listing-error] [data-cb-listing-retry]') && !document.querySelector('main.cb-main').hasAttribute('aria-busy')"), 'listing retry visible');
+  const listingError = await page.evaluate(`(() => ({
+    message: document.querySelector('[data-cb-listing-error]').textContent.trim(),
+    busy: document.querySelector('main.cb-main').hasAttribute('aria-busy'),
+    stateSort: history.state.cb.sort,
+  }))()`);
+  await page.evaluate("window.__fetchMode = ''");
+  await page.click('[data-cb-listing-retry]');
+  await waitFor(() => page.evaluate("!document.querySelector('[data-cb-listing-error]') && document.body.dataset.cbSort === 'Size:Desc' && !document.querySelector('main.cb-main').hasAttribute('aria-busy')"), 'listing retry recovered');
+  const listingRecovered = await page.evaluate(`(() => ({
+    sort: document.body.dataset.cbSort, rows: document.querySelectorAll('#cb-view-list tr.cb-row').length,
+    stateSort: history.state.cb.sort, error: !!document.querySelector('[data-cb-listing-error]'),
+  }))()`);
+  await page.evaluate("window.__fetchMode = 'preview'");
+  await page.click('tr.cb-row[data-native-path-encoded="a.md"] [data-cb-action="preview"]');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-preview [data-cb-preview-error] [data-cb-preview-retry]') && !document.getElementById('cb-preview').hidden"), 'preview retry visible');
+  const previewError = await page.evaluate(`(() => ({
+    message: document.querySelector('#cb-preview [data-cb-preview-error]').textContent.trim(),
+    opened: history.state.cb.opened, panelOpen: !document.getElementById('cb-preview').hidden,
+  }))()`);
+  await page.evaluate("window.__fetchMode = ''");
+  await page.click('#cb-preview [data-cb-preview-retry]');
+  await waitFor(() => page.evaluate("document.querySelector('#cb-preview .cb-paper')?.textContent.includes('page a.') && !document.querySelector('#cb-preview [data-cb-preview-error]')"), 'preview retry recovered');
+  const previewRecovered = await page.evaluate(`(() => ({
+    opened: history.state.cb.opened, hasDoc: !!document.querySelector('#cb-preview .cb-paper'),
+    error: !!document.querySelector('#cb-preview [data-cb-preview-error]'),
+  }))()`);
+  const ok = listingError.message.includes('读取失败 (500)') && !listingError.busy && listingError.stateSort === 'Size:Desc' &&
+    listingRecovered.sort === 'Size:Desc' && listingRecovered.rows > 1 && listingRecovered.stateSort === 'Size:Desc' && !listingRecovered.error &&
+    previewError.message.includes('HTTP 500') && previewError.opened === null && previewError.panelOpen &&
+    previewRecovered.opened === 'a.md' && previewRecovered.hasDoc && !previewRecovered.error &&
+    pageErrors.length === 0;
+  rec('A7 listing and preview fetch failures expose retry and recover', ok,
+    JSON.stringify({ listingError, listingRecovered, previewError, previewRecovered, errors: pageErrors }));
+});
+
 // 4K / 150%：量渲染后的段落（Org 另有内层 main），而不是纸面容器或 CSS 变量。
 await runScenario('T9 paper width and independent scrolling', async () => {
   const dir = join(fixture, 'paper');
