@@ -28,4 +28,12 @@ Markdown 和 Org 文稿在三个视图间双向续读。Chapbook 按文件记住
 
 ## 升级提示
 
-替换程序并重启 Chapbook，再刷新已有标签页。旧树视图会在原目录切换为书桌，不用清除站点数据。原来选择的列表或网格仍可继续使用。关闭 JavaScript 时，文件列表、排序、搜索和普通链接仍然可用。
+| 平台 | 安装包 |
+| --- | --- |
+| Linux x86_64（musl 静态链接） | `chapbook-x86_64-unknown-linux-musl.tar.gz` |
+| macOS Apple Silicon | `chapbook-aarch64-apple-darwin.tar.gz` |
+| Windows x86_64（GNU） | `chapbook-x86_64-pc-windows-gnu.zip` |
+
+下载后，对照同名 `.sha256` 文件校验安装包。Windows 压缩包同时包含命令行程序 `chapbook.exe` 和图形启动器 `chapbook-launcher.exe`。
+
+替换程序后，运行 `chapbook --version` 应显示 `chapbook 0.8.0`。重启 Chapbook，再刷新已有标签页。旧树视图会在原目录切换为书桌，不用清除站点数据。原来选择的列表或网格仍可继续使用。关闭 JavaScript 时，文件列表、排序、搜索和普通链接仍然可用。
