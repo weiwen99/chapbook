@@ -1608,12 +1608,7 @@
     const title = document.getElementById('cb-preview-title');
     if (!title) return;
     title.replaceChildren();
-    if (markup) {
-      const bdi = document.createElement('bdi');
-      bdi.setAttribute('dir', 'auto');
-      bdi.append(...Array.from(markup.childNodes));
-      title.append(bdi);
-    }
+    if (markup) title.append(...Array.from(markup.childNodes));
   }
 
   function showPanelError(message) {

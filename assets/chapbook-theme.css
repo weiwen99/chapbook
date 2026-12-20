@@ -613,8 +613,6 @@ button.cb-picture { cursor: pointer; }
   flex: 1; min-width: 0; font-weight: 570; margin-left: 6px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.cb-preview-title bdi { display: inline; }
-.cb-preview-title > bdi { display: block; overflow: hidden; text-overflow: ellipsis; }
 .cb-paper-tools { display: flex; align-items: center; gap: 2px; flex: none; }
 .cb-preview-actions {
   display: flex; align-items: center; gap: 2px; flex: none;
