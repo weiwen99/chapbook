@@ -578,7 +578,7 @@ async function runScenario(name, fn) {
   }
 }
 
-async function fresh(width = 1280, height = 800, desk = false) {
+async function fresh(width = 1280, height = 800, desk = false, mobile = false) {
   const { targetId } = await browserCdp.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await browserCdp.send('Target.attachToTarget', {
     targetId,
@@ -599,8 +599,9 @@ async function fresh(width = 1280, height = 800, desk = false) {
     width,
     height,
     deviceScaleFactor: 0,
-    mobile: false,
+    mobile,
   });
+  if (mobile) await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await page.send('Storage.clearDataForOrigin', {
     origin: BASE,
     storageTypes: 'local_storage',
@@ -1022,7 +1023,10 @@ await runScenario('T3 v cycles list->grid->list; editable focus keeps literal v'
       ),
     'list page app ready'
   );
-  // 搜索框聚焦: 真实按键 v 原样输入, 不切换视图 (可编辑目标守卫).
+  // 搜索框聚焦 (顶部搜索入口在 popover 内, 先展开): 真实按键 v 原样输入,
+  // 不切换视图 (可编辑目标守卫).
+  await page.click('details.cb-finder > summary');
+  await waitFor(() => page.evaluate("document.querySelector('#cb-search-q').checkVisibility()"), 'finder visible');
   await page.evaluate("document.querySelector('#cb-search-q').focus()");
   await pressKey(page, 'v', 'KeyV', 86, 'v');
   await sleep(200);
@@ -1152,12 +1156,19 @@ await runScenario('T5 keyboard sort: Size:Desc updates URL/history/pref/order in
   const { page, pageErrors } = await fresh();
   await page.goto(BASE + '/?sort=Name:Asc&hidden=0');
   const before = await uiState(page);
-  await page.click('#cb-search-q');
-  for (let i = 0; i < 5; i++) await pressKey(page, 'Tab', 'Tab', 9);
+  // 从可见的目录筛选框出发, 只用键盘 Tab 走到排序摘要再展开菜单.
+  await page.evaluate("document.querySelector('#cb-filter-input').focus()");
+  for (let i = 0; i < 12; i++) {
+    if (await page.evaluate("document.activeElement.matches('summary[data-cb-sort-summary]')")) break;
+    await pressKey(page, 'Tab', 'Tab', 9);
+  }
   await waitFor(() => page.evaluate("document.activeElement.matches('summary[data-cb-sort-summary]')"), 'sort summary keyboard focus');
   await pressKey(page, 'Enter', 'Enter', 13, '\r');
   await waitFor(() => page.evaluate("document.querySelector('details.cb-sort').open"), 'sort menu keyboard open');
-  for (let i = 0; i < 6; i++) await pressKey(page, 'Tab', 'Tab', 9);
+  for (let i = 0; i < 12; i++) {
+    if (await page.evaluate("document.activeElement.dataset.cbSort === 'Size:Desc'")) break;
+    await pressKey(page, 'Tab', 'Tab', 9);
+  }
   await waitFor(() => page.evaluate("document.activeElement.dataset.cbSort === 'Size:Desc'"), 'sort direction keyboard focus');
   await pressKey(page, 'Enter', 'Enter', 13, '\r');
   await waitFor(() => page.evaluate("location.search.includes('sort=Size')"), 'sort applied to URL');
@@ -1560,8 +1571,12 @@ await runScenario('T8 no-JS: hidden/sort links and real form submission preserve
     html.includes('id="cb-search-q"') &&
     html.includes('data-cb-hidden-toggle') &&
     html.includes('data-cb-sort="Size:Desc"');
-  // 隐藏开关: 点击 link -> 真实导航, hidden=1 且条目出现
-  await noJsWaitLoadAfter(page, () => noJsClick(page, '[data-cb-hidden-toggle]'));
+  // 隐藏开关: 无 JS 下 native details 展开顶栏"更多"菜单, 再点 link -> 真实导航.
+  await noJsWaitLoadAfter(page, async () => {
+    await noJsClick(page, 'details.cb-more > summary');
+    await sleep(150);
+    await noJsClick(page, '[data-cb-hidden-toggle]');
+  });
   const urlHidden = await noJsUrl(page);
   const htmlHidden = await noJsHtml(page);
   const hiddenNavOk = urlHidden.includes('hidden=1') && htmlHidden.includes('/.hidden.txt');
@@ -1584,6 +1599,9 @@ await runScenario('T8 no-JS: hidden/sort links and real form submission preserve
     searchHtml.includes('name="sort"') &&
     searchHtml.includes('name="hidden"') &&
     searchHtml.includes('data-cb-query="leaf"');
+  // 顶部搜索入口是原生 details popover; 无 JS 先点 summary 展开再聚焦输入.
+  await noJsClick(page, 'details.cb-finder > summary');
+  await sleep(150);
   const { nodeId: qNode } = await noJsBox(page, '#cb-search-q');
   await page.send('DOM.focus', { nodeId: qNode });
   // 清空原 q 值 (无 JS 下经编辑命令全选, 再插入新查询)
@@ -1661,6 +1679,688 @@ await runScenario('T8 no-JS: hidden/sort links and real form submission preserve
     ok,
     JSON.stringify({ fieldsOk, hiddenNavOk, sortOk, searchFieldsOk, researchOk, entryOk, parentOk, locationOk, errors: pageErrors })
   );
+});
+
+
+/* =====================================================================
+ * A 方案验收: 统一通栏壳、列表/网格、按需预览、书桌与移动端.
+ * ===================================================================== */
+await runScenario('A1 unified topbar, list/grid surfaces, menus, density and extra columns', async () => {
+  const { page, pageErrors } = await fresh(1440, 900);
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded=\"a.md\"]')"), 'list ready');
+  const list = await page.evaluate(`(() => {
+    const top = document.querySelector('header.cb-topbar');
+    const row = document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded="a.md"]');
+    const cells = [...row.querySelectorAll('td')];
+    const menu = row.querySelector('details.cb-item-menu');
+    const sort = [...document.querySelectorAll('details.cb-sort [data-cb-sort]')].map(el => el.dataset.cbSort);
+    return {
+      top: !!top,
+      brand: top.querySelector('.cb-brand-name')?.textContent,
+      pathText: top.querySelector('.cb-path')?.textContent.replace(/\s+/g, ' ').trim(),
+      views: [...top.querySelectorAll('.cb-view-group [data-cb-view]')].map(el => [el.dataset.cbView, el.getAttribute('aria-pressed')]),
+      finder: !!top.querySelector('details.cb-finder form.cb-search'),
+      refresh: !!top.querySelector('.cb-refresh'),
+      more: !!top.querySelector('details.cb-more'),
+      links: [...document.querySelectorAll('link[rel=stylesheet]')].map(l => l.getAttribute('href')),
+      materialize: !!document.querySelector('link[href*=materialize],script[src*=materialize]'),
+      rowH: row.offsetHeight,
+      stem: row.querySelector('.cb-name-stem')?.textContent,
+      suffix: row.querySelector('.cb-name-suffix')?.textContent,
+      type: cells[1]?.textContent.trim(),
+      size: cells[2]?.textContent.trim(),
+      modified: cells[3]?.textContent.trim(),
+      extraDisplay: [...row.querySelectorAll('td.cb-extra')].map(el => getComputedStyle(el).display),
+      eyeOpacity: getComputedStyle(row.querySelector('.cb-row-eye')).opacity,
+      menuOpen: menu.open,
+      menuActions: [...menu.querySelectorAll('[data-cb-action], a[href]')].map(el => el.dataset.cbAction || el.getAttribute('href')),
+      menuText: menu.textContent.replace(/\s+/g, ' '),
+      sortCount: sort.length,
+      sortValues: sort,
+      headers: [...document.querySelectorAll('#cb-view-list thead th')].map(th => th.textContent.replace(/\s+/g, ' ').trim()),
+    };
+  })()`);
+  const linksOk = list.links.length === 3 &&
+    list.links[0].endsWith('/chapbook-doc.css') &&
+    list.links[1].endsWith('/katex.min.css') &&
+    list.links[2].endsWith('/chapbook-theme.css') && !list.materialize;
+  const menuOk = list.menuActions.includes('preview') && list.menuActions.includes('desk') &&
+    list.menuActions.includes('locate') && list.menuActions.includes('native') &&
+    list.menuActions.some(h => typeof h === 'string' && h.startsWith('/a.md?')) &&
+    list.menuActions.some(h => typeof h === 'string' && h.includes('download=1')) &&
+    list.menuText.includes('在书桌中打开') && list.menuText.includes('新标签打开') &&
+    list.menuText.includes('下载原文件') && list.menuText.includes('本机打开');
+  // 打开额外时间列: 1440 容器宽度 > 1170 显示访问/创建时间.
+  await page.click('details.cb-more > summary');
+  await page.click('[data-cb-extra-cols-toggle]');
+  await waitFor(() => page.evaluate("document.querySelector('main.cb-main').classList.contains('cb-more-cols')"), 'extra cols on');
+  const extra = await page.evaluate(`(() => {
+    const row = document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded="a.md"]');
+    return {
+      cells: [...row.querySelectorAll('td.cb-extra')].map(el => [getComputedStyle(el).display, el.textContent.trim()]),
+      headers: [...document.querySelectorAll('#cb-view-list thead th.cb-extra')].map(el => getComputedStyle(el).display),
+      pressed: document.querySelector('[data-cb-extra-cols-toggle]').getAttribute('aria-pressed'),
+      pref: localStorage.getItem('cb-extra-cols'),
+    };
+  })()`);
+  // 容器宽 <= 1170 (1000px 视口): 额外列自动收起.
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 900, deviceScaleFactor: 0, mobile: false });
+  await waitFor(() => page.evaluate("getComputedStyle(document.querySelector('#cb-view-list tr.cb-row td.cb-extra')).display === 'none'"), 'extra cols collapse');
+  const narrow = await page.evaluate(`(() => ({
+    extra: getComputedStyle(document.querySelector('#cb-view-list tr.cb-row td.cb-extra')).display,
+    overflow: document.documentElement.scrollWidth <= innerWidth + 1,
+  }))()`);
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 0, mobile: false });
+  await waitFor(() => page.evaluate("getComputedStyle(document.querySelector('#cb-view-list tr.cb-row td.cb-extra')).display !== 'none'"), 'extra cols restored');
+  // 紧凑排列: 桌面行高 ~35px, 偏好只记主动切换.
+  await page.click('[data-cb-compact-toggle]');
+  await waitFor(() => page.evaluate("document.querySelector('main.cb-main').classList.contains('cb-compact')"), 'compact on');
+  const compact = await page.evaluate(`(() => {
+    const row = document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded="a.md"]');
+    return { h: row.offsetHeight, pref: localStorage.getItem('cb-density'), pressed: document.querySelector('[data-cb-compact-toggle]').getAttribute('aria-pressed') };
+  })()`);
+  // 网格: 1440 文件 6 列, 文件夹入口与文件卡片分开; 排序目录名称自然序.
+  await page.click('[data-cb-view="grid"]');
+  await waitFor(() => page.evaluate("!document.querySelector('#cb-view-grid').hidden"), 'grid visible');
+  const grid = await page.evaluate(`(() => {
+    const files = document.querySelector('.cb-shelf-files');
+    const folders = document.querySelector('.cb-shelf-folders');
+    const card = document.querySelector('#cb-view-grid .cb-grid-item[data-native-path-encoded="a.md"]');
+    return {
+      cols: getComputedStyle(files).gridTemplateColumns.split(' ').filter(Boolean).length,
+      folderCols: folders ? getComputedStyle(folders).gridTemplateColumns.split(' ').filter(Boolean).length : 0,
+      folderTile: !!document.querySelector('.cb-grid-folder .cb-folder-tile'),
+      paper: !!card.querySelector('.cb-papericon'),
+      photo: false,
+      tone: card.className.includes('cb-tone-md'),
+      stem: card.querySelector('.cb-name-stem')?.textContent,
+      suffix: card.querySelector('.cb-name-suffix')?.textContent,
+      gridMenu: !!card.querySelector('details.cb-item-menu'),
+    };
+  })()`);
+  // 自然序: 测站2 在 测站10 前 (目录页和排序一致).
+  const nat = join(fixture, 'natural');
+  mkdirSync(nat, { recursive: true });
+  writeFileSync(join(nat, '测站2.csv'), 'a\n');
+  writeFileSync(join(nat, '测站10.csv'), 'a\n');
+  await page.goto(BASE + '/natural?sort=Name:Asc&hidden=0');
+  await waitFor(() => page.evaluate("document.querySelectorAll('#cb-view-list tr.cb-row').length === 2"), 'natural ready');
+  const naturalList = await page.evaluate("[...document.querySelectorAll('#cb-view-list tr.cb-row')].map(r => r.title)");
+  // 书桌 JSON 走数字感知自然序 (测站2 在 测站10 前); 列表 Name:Asc 保留字面序.
+  const naturalDeskLoad = waitForLoad(page);
+  await page.click('[data-cb-view="desk"]');
+  await naturalDeskLoad;
+  await waitFor(() => page.evaluate("document.querySelectorAll('.desk-list .desk-row[data-native-path-encoded]').length === 2"), 'natural desk ready');
+  const naturalDesk = await page.evaluate("[...document.querySelectorAll('.desk-list .desk-row[data-native-path-encoded]')].map(r => r.title)");
+  rmSync(nat, { recursive: true, force: true });
+  // 搜索页: 统一顶栏 + 结果位置列 + 保留回书桌可达动作, 搜索不新增书桌布局.
+  await page.goto(BASE + '/__/search?q=leaf&sort=Size:Desc&hidden=1');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list tr.cb-row[data-browser-entry]')"), 'search ready');
+  const search = await page.evaluate(`(() => {
+    const top = document.querySelector('header.cb-topbar');
+    return {
+      top: !!top,
+      brand: !!top.querySelector('.cb-brand'),
+      finderInput: top.querySelector('#cb-search-q')?.value,
+      viewButtons: [...top.querySelectorAll('[data-cb-view]')].map(el => el.dataset.cbView),
+      deskLinks: document.querySelectorAll('.cb-desk-link').length,
+      deskLayout: !!document.querySelector('.cb-desk-shell,.desk-files'),
+      headers: [...document.querySelectorAll('#cb-view-list thead th')].map(th => th.textContent.replace(/\s+/g, ' ').trim()),
+      rows: [...document.querySelectorAll('#cb-view-list tr.cb-row[data-browser-entry]')].map(r => ({
+        title: r.title, location: r.querySelectorAll('td')[1]?.textContent.trim(),
+      })),
+    };
+  })()`);
+  const ok = list.top && list.brand === 'Chapbook' && /fixture|cb-mode/.test(list.pathText || '') &&
+    list.views.length === 3 && list.views.some(v => v[0] === 'list' && v[1] === 'true') &&
+    list.finder && list.refresh && list.more && linksOk &&
+    list.rowH === 45 && list.stem === 'a' && list.suffix === '.md' &&
+    list.type === 'Markdown' && /\d+/.test(list.size || '') &&
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(list.modified || '') &&
+    list.extraDisplay.every(d => d === 'none') && list.eyeOpacity === '0' && !list.menuOpen && menuOk &&
+    list.sortCount === 12 && list.sortValues.includes('LastAccess:Desc') && list.sortValues.includes('Creation:Asc') &&
+    ['名称', '类型', '大小', '修改时间'].every(h => list.headers.some(x => x.startsWith(h))) &&
+    extra.cells.length === 2 && extra.cells.every(([d, t]) => d !== 'none' && t.length > 0) &&
+    extra.headers.every(d => d !== 'none') && extra.pressed === 'true' &&
+    narrow.extra === 'none' && narrow.overflow &&
+    compact.h === 35 && compact.pref === 'compact' && compact.pressed === 'true' &&
+    grid.cols === 6 && grid.folderCols >= 3 && grid.folderTile && grid.paper && grid.tone &&
+    grid.stem === 'a' && grid.suffix === '.md' && grid.gridMenu &&
+    naturalList.length === 2 && naturalList[0] === '测站10.csv' && naturalList[1] === '测站2.csv' &&
+    naturalDesk.length === 2 && naturalDesk[0] === '测站2.csv' && naturalDesk[1] === '测站10.csv' &&
+    search.top && search.brand && search.finderInput === 'leaf' &&
+    search.viewButtons.includes('list') && search.viewButtons.includes('grid') &&
+    search.deskLinks === 1 && !search.deskLayout &&
+    search.headers.some(h => h.startsWith('位置')) &&
+    search.rows.length >= 1 && search.rows.every(r => typeof r.location === 'string' && r.location.length > 0) &&
+    pageErrors.length === 0;
+  rec('A1 unified topbar, list/grid surfaces, menus, density and extra columns', ok,
+    JSON.stringify({ list, linksOk, menuOk, extra, narrow, compact, grid, naturalList, naturalDesk, search, errors: pageErrors }));
+});
+
+await runScenario('A2 preview panel: split, opened/selected independent, view/desk handoff, source and toggle', async () => {
+  const { page, pageErrors } = await fresh(1440, 900);
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded=\"a.md\"]')"), 'list ready');
+  const len0 = await page.evaluate('history.length');
+  const url0 = await page.evaluate('location.href');
+  await page.click('tr.cb-row[data-native-path-encoded="a.md"] [data-cb-action="preview"]');
+  await waitFor(() => page.evaluate(`(() => {
+    const p = document.getElementById('cb-preview');
+    return p && !p.hidden && document.body.classList.contains('cb-panel-open') &&
+      p.querySelector('.cb-doc.cb-paper')?.textContent.includes('page a.');
+  })()`), 'preview open');
+  const open = await page.evaluate(`(() => {
+    const p = document.getElementById('cb-preview');
+    const doc = p.querySelector('.cb-doc.cb-paper');
+    const row = document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded="a.md"]');
+    return {
+      docInToolbar: !!p.querySelector('.cb-preview-toolbar .paper-bar'),
+      docOwnBar: !!doc.querySelector(':scope > .paper-bar'),
+      title: p.querySelector('#cb-preview-title')?.textContent.trim(),
+      rowSelected: row.classList.contains('cb-selected'),
+      rowOpened: row.classList.contains('cb-opened'),
+      current: row.getAttribute('aria-current'),
+      pin: row.querySelector('.cb-pin')?.textContent.trim(),
+      sourceHidden: p.querySelector('[data-cb-action="source"]').hidden,
+      native: !!p.querySelector('[data-cb-action="native"]'),
+      downloadDisabled: p.querySelector('[data-cb-action="download"]').disabled,
+      fullDisabled: p.querySelector('[data-cb-action="full"]').disabled,
+      selected: history.state.cb.selected, opened: history.state.cb.opened, openedKind: history.state.cb.openedKind,
+      cols: getComputedStyle(document.querySelector('.cb-shelf-files') || document.querySelector('#cb-view-list')).display,
+      mainWidth: document.querySelector('main.cb-main').getBoundingClientRect().width,
+      previewWidth: p.getBoundingClientRect().width,
+    };
+  })()`);
+  await page.evaluate("window.__previewDoc = document.querySelector('#cb-preview .cb-doc'); window.__a2 = true;");
+  await pressKey(page, 'j', 'KeyJ', 74);
+  const moved = await page.evaluate(`(() => {
+    const sel = document.querySelector('#cb-view-list .cb-selected');
+    const opened = document.querySelector('#cb-view-list .cb-opened');
+    const p = document.getElementById('cb-preview');
+    return {
+      selected: sel?.title, opened: opened?.title,
+      sameDoc: p.querySelector('.cb-doc') === window.__previewDoc,
+      panelTitle: p.querySelector('#cb-preview-title')?.textContent.trim(),
+      stateSelected: history.state.cb.selected, stateOpened: history.state.cb.opened,
+    };
+  })()`);
+  await pressKey(page, 'v', 'KeyV', 86);
+  await waitFor(() => page.evaluate("!document.querySelector('#cb-view-grid').hidden"), 'grid after V');
+  const grid = await page.evaluate(`(() => {
+    const sel = document.querySelector('#cb-view-grid .cb-selected');
+    const opened = document.querySelector('#cb-view-grid .cb-opened');
+    const p = document.getElementById('cb-preview');
+    return {
+      selected: sel?.title, opened: opened?.title, sameDoc: p.querySelector('.cb-doc') === window.__previewDoc,
+      cols: getComputedStyle(document.querySelector('.cb-shelf-files')).gridTemplateColumns.split(' ').filter(Boolean).length,
+      marker: window.__a2, len: history.length, href: location.href, panelOpen: !p.hidden,
+    };
+  })()`);
+  // 网格 -> 书桌: 完整页交接保留 01 阅读、02 仅选中, URL/历史项不增.
+  const loadedDesk = waitForLoad(page);
+  await page.click('[data-cb-view="desk"]');
+  await loadedDesk;
+  await waitFor(() => page.evaluate(`!!document.querySelector('.cb-desk-shell') && !!document.querySelector('.desk-target[title="big.bin"]')`), 'desk handoff');
+  const desk = await page.evaluate(`(() => {
+    const sel = document.querySelector('.desk-list .desk-target');
+    const openRow = document.querySelector('.desk-list .desk-row[title="a.md"]');
+    const content = document.querySelector('.desk-content');
+    return {
+      selected: sel?.title, openedPin: openRow?.querySelector('.cb-pin')?.textContent.trim(),
+      opened: history.state.cb.opened, openedKind: history.state.cb.openedKind,
+      selectedState: history.state.cb.selected, view: history.state.cb.view,
+      content: content?.textContent.includes('page a.'), len: history.length, href: location.href,
+      topbar: !!document.querySelector('.cb-desk-shell header.cb-topbar'),
+    };
+  })()`);
+  // 书桌 -> 列表: 01 预览恢复, 02 仍选中; 历史/URL 不变.
+  const loadedList = waitForLoad(page);
+  await page.click('.cb-desk-shell [data-cb-view="list"]');
+  await loadedList;
+  await waitFor(() => page.evaluate(`(() => {
+    const p = document.getElementById('cb-preview');
+    return p && !p.hidden && p.textContent.includes('page a.') &&
+      document.querySelector('#cb-view-list .cb-selected')?.title === 'big.bin' &&
+      document.querySelector('#cb-view-list .cb-opened')?.title === 'a.md';
+  })()`), 'list restored');
+  const list = await page.evaluate(`(() => ({
+    view: history.state.cb.view, selected: history.state.cb.selected, opened: history.state.cb.opened,
+    len: history.length, href: location.href, panelOpen: !document.getElementById('cb-preview').hidden,
+  }))()`);
+  // 预览工具条开关: 面板打开时按钮收起面板, 不换成当前选中项.
+  await page.click('[data-cb-preview-toggle]');
+  await waitFor(() => page.evaluate("document.getElementById('cb-preview').hidden && !document.body.classList.contains('cb-panel-open')"), 'preview closed by toggle');
+  const closed = await page.evaluate(`(() => ({
+    opened: history.state.cb.opened, selected: history.state.cb.selected,
+    openedRows: document.querySelectorAll('#cb-view-list .cb-opened').length,
+    selected: document.querySelector('#cb-view-list .cb-selected')?.title,
+  }))()`);
+  // P 预览选中 leaf.md / 再按 P 收起.
+  await page.click('#cb-view-list tr.cb-row[data-native-path-encoded="leaf.md"] td:nth-child(2)');
+  await pressKey(page, 'p', 'KeyP', 80);
+  await waitFor(() => page.evaluate("document.getElementById('cb-preview')?.textContent.includes('leaf page.') && !document.getElementById('cb-preview').hidden"), 'P preview leaf');
+  const pLeaf = await page.evaluate("({ title: document.getElementById('cb-preview-title').textContent.trim(), opened: history.state.cb.opened })");
+  await pressKey(page, 'p', 'KeyP', 80);
+  await waitFor(() => page.evaluate("document.getElementById('cb-preview').hidden"), 'P closes');
+  const pClosed = await page.evaluate("history.state.cb.opened === null && document.querySelectorAll('#cb-view-list .cb-opened').length === 0");
+  // HTML 预览: 沙箱 iframe + 源码切换; 图片卡片预览真实 img.
+  writeFileSync(join(fixture, 'notes.htm'), '<!doctype html><title>n</title><h1>notes</h1><p>safe</p>');
+  writeFileSync(join(fixture, 'pic.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nS8AAAAASUVORK5CYII=', 'base64'));
+  await page.goto(BASE + '/?sort=Name:Asc&hidden=0');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded=\"notes.htm\"]')"), 'html row');
+  await page.click('tr.cb-row[data-native-path-encoded="notes.htm"] [data-cb-action="preview"]');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-preview .cb-html-frame') && !document.getElementById('cb-preview').hidden"), 'html preview');
+  const html = await page.evaluate(`(() => {
+    const p = document.getElementById('cb-preview');
+    const frame = p.querySelector('.cb-html-frame');
+    return {
+      sandbox: frame?.getAttribute('sandbox') || frame?.sandbox?.value,
+      sourceHidden: p.querySelector('[data-cb-action="source"]').hidden,
+      sourceLabel: p.querySelector('[data-cb-action="source"]').textContent.trim(),
+    };
+  })()`);
+  await page.click('#cb-preview [data-cb-action="source"]');
+  await waitFor(() => page.evaluate("document.querySelector('#cb-preview-content pre')?.textContent.includes('<h1>notes</h1>')"), 'html source');
+  const source = await page.evaluate(`(() => ({
+    label: document.querySelector('#cb-preview [data-cb-action="source"]').textContent.trim(),
+    frame: !!document.querySelector('#cb-preview .cb-html-frame'),
+  }))()`);
+  await page.click('#cb-preview [data-cb-action="source"]');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-preview .cb-html-frame')"), 'html rendered again');
+  await page.click('[data-cb-preview-toggle]');
+  await waitFor(() => page.evaluate("document.getElementById('cb-preview').hidden"), 'html preview closed');
+  await page.click('[data-cb-view="grid"]');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-grid .cb-grid-item[data-native-path-encoded=\"pic.png\"]')"), 'image card');
+  const photo = await page.evaluate(`(() => {
+    const card = document.querySelector('#cb-view-grid .cb-grid-item[data-native-path-encoded="pic.png"]');
+    const img = card.querySelector('img.cb-photo');
+    return { hasPhoto: !!img, src: img?.getAttribute('src'), previewBtn: !!card.querySelector('.cb-picture[data-cb-action="preview"]') };
+  })()`);
+  await page.click('#cb-view-grid .cb-grid-item[data-native-path-encoded="pic.png"] .cb-picture');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-preview .cb-frag-photo img, #cb-preview-content img') && !document.getElementById('cb-preview').hidden"), 'image preview');
+  const image = await page.evaluate(`(() => {
+    const img = document.querySelector('#cb-preview-content img');
+    return { inPanel: !!img, natural: img ? img.complete : false };
+  })()`);
+  rmSync(join(fixture, 'notes.htm'));
+  rmSync(join(fixture, 'pic.png'));
+  const ok = open.docInToolbar && !open.docOwnBar && open.title === 'a.md' &&
+    open.rowSelected && open.rowOpened && open.current === 'true' &&
+    open.pin === '预览中' && open.sourceHidden && open.native &&
+    !open.downloadDisabled && !open.fullDisabled &&
+    open.selected === 'a.md' && open.opened === 'a.md' && open.openedKind === 'reading' &&
+    open.mainWidth <= 48 * 1440 / 100 + 1 && open.previewWidth > open.mainWidth - 2 &&
+    moved.selected === 'big.bin' && moved.opened === 'a.md' && moved.sameDoc &&
+    moved.panelTitle === 'a.md' && moved.stateSelected === 'big.bin' && moved.stateOpened === 'a.md' &&
+    grid.selected === 'big.bin' && grid.opened === 'a.md' && grid.sameDoc && grid.cols === 3 &&
+    grid.marker === true && grid.len === len0 && grid.href === url0 && grid.panelOpen &&
+    desk.selected === 'big.bin' && desk.openedPin === '阅读中' &&
+    desk.opened === 'a.md' && desk.openedKind === 'reading' && desk.selectedState === 'big.bin' &&
+    desk.view === 'desk' && desk.content && desk.len === len0 && desk.href === url0 && desk.topbar &&
+    list.view === 'list' && list.selected === 'big.bin' && list.opened === 'a.md' &&
+    list.len === len0 && list.href === url0 && list.panelOpen &&
+    closed.opened === null && closed.selected === 'big.bin' && closed.openedRows === 0 &&
+    pLeaf.opened === 'leaf.md' && pClosed &&
+    html.sandbox === 'allow-scripts' && !html.sourceHidden && html.sourceLabel === '源码' &&
+    source.label === '页面' && !source.frame &&
+    photo.hasPhoto && photo.src && photo.previewBtn &&
+    image.inPanel && pageErrors.length === 0;
+  rec('A2 preview panel: split, opened/selected independent, view/desk handoff, source and toggle', ok,
+    JSON.stringify({ open, moved, grid, desk, list, closed, pLeaf, pClosed, html, source, photo, image, errors: pageErrors }));
+});
+
+await runScenario('A3 mobile: two-line list, two-column grid, bottom sheets, full-screen preview and return', async () => {
+  const mob = join(fixture, 'mobile');
+  mkdirSync(mob, { recursive: true });
+  for (let i = 0; i < 18; i++) writeFileSync(join(mob, `item-${String(i).padStart(2, '0')}.md`), `# M${i}\n\nmobile text ${i}.\n`);
+  const { page, pageErrors } = await fresh(390, 844, false, true);
+  await page.goto(BASE + '/mobile?sort=Name:Asc&hidden=0');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded=\"mobile/item-00.md\"]')"), 'mobile list ready');
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+  const list = await page.evaluate(`(() => {
+    const top = document.querySelector('header.cb-topbar');
+    const row = document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded="mobile/item-00.md"]');
+    const eye = row.querySelector('.cb-row-eye');
+    const more = row.querySelector('.cb-row-more');
+    return {
+      topH: top.offsetHeight,
+      pathRow: !!top.querySelector('.cb-path'),
+      rowH: row.offsetHeight,
+      fine: row.querySelector('.cb-fine')?.textContent.trim(),
+      fineDisplay: getComputedStyle(row.querySelector('.cb-fine')).display,
+      eyeOpacity: getComputedStyle(eye).opacity, eyeH: eye.offsetHeight,
+      moreH: more.offsetHeight,
+      footerHints: getComputedStyle(document.querySelector('.cb-foot-hints')).display,
+      counts: getComputedStyle(document.querySelector('.cb-counts')).display,
+      cols: null,
+    };
+  })()`);
+  // 条目菜单: 手机底部菜单, 关闭后焦点回到 summary.
+  await page.click('tr.cb-row[data-native-path-encoded="mobile/item-00.md"] details.cb-item-menu > summary');
+  await waitFor(() => page.evaluate("document.querySelector('tr.cb-row[data-native-path-encoded=\"mobile/item-00.md\"] details.cb-item-menu').open"), 'mobile item menu');
+  const sheet = await page.evaluate(`(() => {
+    const d = document.querySelector('tr.cb-row[data-native-path-encoded="mobile/item-00.md"] details.cb-item-menu');
+    const p = d.querySelector('.cb-item-menu-panel');
+    const r = p.getBoundingClientRect();
+    const items = [...p.querySelectorAll('.cb-menu-item')].filter(el => el.getClientRects().length);
+    return {
+      pos: getComputedStyle(p).position, left: r.left, right: innerWidth - r.right, bottom: innerHeight - r.bottom,
+      width: r.width, minItemH: Math.min(...items.map(el => el.offsetHeight)),
+      items: items.map(el => el.textContent.replace(/\s+/g, ' ').trim()),
+    };
+  })()`);
+  await pressKey(page, 'Escape', 'Escape', 27);
+  await waitFor(() => page.evaluate(`(() => {
+    const d = document.querySelector('tr.cb-row[data-native-path-encoded="mobile/item-00.md"] details.cb-item-menu');
+    return !d.open && document.activeElement === d.querySelector('summary');
+  })()`), 'mobile menu escape');
+  // 滚动后打开全屏预览, 关闭回原处 (滚动与选中都恢复).
+  await page.evaluate("document.querySelector('[data-cb-scroll]').scrollTop = 420");
+  await sleep(120);
+  const scrollBefore = await page.evaluate("document.querySelector('[data-cb-scroll]').scrollTop");
+  await page.click('tr.cb-row[data-native-path-encoded="mobile/item-12.md"] [data-cb-action="preview"]');
+  await waitFor(() => page.evaluate("document.getElementById('cb-preview')?.textContent.includes('mobile text 12.') && !document.getElementById('cb-preview').hidden"), 'mobile preview open');
+  const preview = await page.evaluate(`(() => {
+    const p = document.getElementById('cb-preview');
+    const r = p.getBoundingClientRect();
+    return {
+      rect: [r.left, r.top, r.width, r.height], viewport: [innerWidth, innerHeight],
+      bodyOpen: document.body.classList.contains('cb-panel-open'),
+      topbar: getComputedStyle(document.querySelector('.cb-topbar')).display,
+      main: getComputedStyle(document.querySelector('.cb-workspace > .cb-main')).display,
+      back: getComputedStyle(document.querySelector('[data-cb-preview-back]')).display,
+      actions: getComputedStyle(document.querySelector('.cb-preview-actions')).display,
+      more: getComputedStyle(document.querySelector('[data-cb-preview-more]')).display,
+      paperBarInToolbar: !!p.querySelector('.cb-preview-toolbar .paper-bar'),
+    };
+  })()`);
+  await page.click('[data-cb-preview-more]');
+  await waitFor(() => page.evaluate("getComputedStyle(document.querySelector('.cb-preview-actions')).display !== 'none'"), 'mobile preview actions');
+  const actions = await page.evaluate(`(() => {
+    const a = document.querySelector('.cb-preview-actions');
+    const r = a.getBoundingClientRect();
+    const items = [...a.querySelectorAll('.cb-text-btn')].filter(el => el.getClientRects().length);
+    return { pos: getComputedStyle(a).position, bottom: innerHeight - r.bottom, left: r.left, right: innerWidth - r.right,
+      minH: Math.min(...items.map(el => el.offsetHeight)), labels: items.map(el => el.textContent.trim()) };
+  })()`);
+  await pressKey(page, 'Escape', 'Escape', 27);
+  await waitFor(() => page.evaluate("getComputedStyle(document.querySelector('.cb-preview-actions')).display === 'none'"), 'actions escape');
+  await page.click('[data-cb-preview-back]');
+  await waitFor(() => page.evaluate("document.getElementById('cb-preview').hidden && !document.body.classList.contains('cb-panel-open')"), 'mobile back closes');
+  const backState = await page.evaluate(`(() => ({
+    scroll: document.querySelector('[data-cb-scroll]').scrollTop,
+    selected: document.querySelector('#cb-view-list .cb-selected')?.title,
+    main: getComputedStyle(document.querySelector('.cb-workspace > .cb-main')).display,
+  }))()`);
+  // 双列网格 + 缩略图按钮打开全屏预览.
+  await page.click('[data-cb-view="grid"]');
+  await waitFor(() => page.evaluate("!document.querySelector('#cb-view-grid').hidden"), 'mobile grid');
+  const grid = await page.evaluate(`(() => {
+    const shelf = document.querySelector('.cb-shelf-files');
+    const card = document.querySelector('#cb-view-grid .cb-grid-item[data-native-path-encoded="mobile/item-00.md"]');
+    return {
+      cols: getComputedStyle(shelf).gridTemplateColumns.split(' ').filter(Boolean).length,
+      cardW: card.offsetWidth,
+      overflow: document.documentElement.scrollWidth <= innerWidth + 1,
+      eyeOpacity: getComputedStyle(card.querySelector('.cb-row-eye')).opacity,
+      moreH: card.querySelector('.cb-row-more').offsetHeight,
+    };
+  })()`);
+  await page.click('#cb-view-grid .cb-grid-item[data-native-path-encoded="mobile/item-00.md"] .cb-picture');
+  await waitFor(() => page.evaluate("document.getElementById('cb-preview')?.textContent.includes('mobile text 0') && !document.getElementById('cb-preview').hidden"), 'mobile grid preview');
+  await page.click('[data-cb-preview-back]');
+  await waitFor(() => page.evaluate("document.getElementById('cb-preview').hidden"), 'mobile grid preview closed');
+  rmSync(mob, { recursive: true, force: true });
+  const ok = list.topH < 120 && list.pathRow && list.rowH >= 60 && list.rowH <= 72 &&
+    list.fine && /2026-\d\d-\d\d/.test(list.fine) && list.fineDisplay === 'block' &&
+    list.eyeOpacity === '1' && list.eyeH >= 40 && list.moreH >= 40 &&
+    list.footerHints === 'none' && list.counts === 'none' &&
+    sheet.pos === 'fixed' && sheet.left <= 9 && sheet.right <= 9 && sheet.bottom <= 9 &&
+    sheet.width > 360 && sheet.minItemH >= 44 &&
+    sheet.items.some(t => t.includes('在书桌中打开')) && sheet.items.some(t => t.includes('新标签打开')) &&
+    scrollBefore > 100 && backState.scroll === scrollBefore && backState.selected === 'item-12.md' &&
+    backState.main !== 'none' &&
+    preview.rect[0] === 0 && preview.rect[1] === 0 && preview.rect[2] === 390 && preview.rect[3] === 844 &&
+    preview.bodyOpen && preview.topbar === 'none' && preview.main === 'none' &&
+    preview.back === 'flex' && preview.actions === 'none' && preview.more === 'flex' &&
+    preview.paperBarInToolbar &&
+    actions.pos === 'fixed' && actions.bottom <= 9 && actions.left <= 9 && actions.right <= 9 &&
+    actions.minH >= 44 && actions.labels.some(t => t.includes('新标签')) &&
+    grid.cols === 2 && grid.cardW > 150 && grid.overflow && grid.eyeOpacity === '1' && grid.moreH >= 38 &&
+    pageErrors.length === 0;
+  rec('A3 mobile: two-line list, two-column grid, bottom sheets, full-screen preview and return', ok,
+    JSON.stringify({ list, sheet, scrollBefore, preview, actions, backState, grid, errors: pageErrors }));
+});
+
+await runScenario('A4 filter, search empty state, narrow 800 split and dark tokens', async () => {
+  const { page, pageErrors } = await fresh(1440, 900);
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded=\"a.md\"]')"), 'list ready');
+  // 当前目录筛选: 只影响当前列表; 无匹配显示清除按钮; Esc 清空.
+  await page.evaluate("document.querySelector('#cb-filter-input').focus()");
+  await page.send('Input.insertText', { text: 'a.md' });
+  await waitFor(() => page.evaluate("!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded=\"a.md\"]').hidden && document.querySelectorAll('#cb-view-list tr.cb-row:not([hidden])').length === 1"), 'filter narrow');
+  await pressKey(page, 'Escape', 'Escape', 27);
+  await waitFor(() => page.evaluate("document.querySelector('#cb-filter-input').value === '' && document.querySelectorAll('#cb-view-list tr.cb-row:not([hidden])').length > 1"), 'filter escape');
+  await page.evaluate("document.querySelector('#cb-filter-input').focus()");
+  await page.send('Input.insertText', { text: 'zzz-no-hit' });
+  await waitFor(() => page.evaluate("!!document.querySelector('.cb-filter-empty [data-cb-clear-filter]') && document.querySelector('.cb-filter-empty').getClientRects().length > 0"), 'filter empty');
+  const filterEmpty = await page.evaluate(`(() => ({
+    text: document.querySelector('.cb-filter-empty').textContent.trim(),
+    count: document.querySelector('[data-cb-foot-count]').textContent.trim(),
+    openedDirty: document.body.dataset.cbHidden,
+  }))()`);
+  await page.click('[data-cb-clear-filter]');
+  await waitFor(() => page.evaluate("!document.querySelector('.cb-filter-empty') && document.querySelectorAll('#cb-view-list tr.cb-row:not([hidden])').length > 1"), 'filter cleared');
+  // 搜索无结果: 列表/网格 + 位置列仍可用, 顶栏统一, 回书桌可达.
+  await page.goto(BASE + '/__/search?q=zzz-no-hit&sort=Name:Asc&hidden=0');
+  await waitFor(() => page.evaluate("!!document.querySelector('header.cb-topbar')"), 'search empty ready');
+  const searchEmpty = await page.evaluate(`(() => ({
+    text: document.querySelector('main.cb-main').textContent.replace(/\s+/g, ' ').trim(),
+    count: document.querySelector('[data-cb-foot-count]').textContent.trim(),
+    viewButtons: [...document.querySelectorAll('.cb-view-group [data-cb-view]')].map(el => el.dataset.cbView),
+    deskLinks: document.querySelectorAll('.cb-desk-link').length,
+    deskLayout: !!document.querySelector('.cb-desk-shell,.desk-files'),
+    emptyRows: document.querySelectorAll('tr.cb-row').length,
+  }))()`);
+  // 800 窄分栏: 预览打开时无横向溢出; 动作收进 "⋯" 弹出层; 主区/预览都可读.
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 900, deviceScaleFactor: 0, mobile: false });
+  await page.goto(BASE + '/?sort=Name:Asc&hidden=0');
+  await waitFor(() => page.evaluate("!!document.querySelector('#cb-view-list tr.cb-row[data-native-path-encoded=\"a.md\"]')"), 'narrow list');
+  await page.click('tr.cb-row[data-native-path-encoded="a.md"] [data-cb-action="preview"]');
+  await waitFor(() => page.evaluate("!document.getElementById('cb-preview').hidden && !!document.querySelector('#cb-preview .cb-paper')"), 'narrow preview');
+  const narrow = await page.evaluate(`(() => {
+    const p = document.getElementById('cb-preview');
+    const bar = p.querySelector('.cb-preview-toolbar');
+    return {
+      overflow: document.documentElement.scrollWidth <= innerWidth + 1,
+      mainW: document.querySelector('main.cb-main').getBoundingClientRect().width,
+      panelW: p.getBoundingClientRect().width,
+      toolbarOverflow: bar.scrollWidth <= bar.clientWidth + 2,
+      more: getComputedStyle(p.querySelector('[data-cb-preview-more]')).display,
+      actions: getComputedStyle(p.querySelector('.cb-preview-actions')).display,
+      paperW: p.querySelector('.cb-paper p')?.getBoundingClientRect().width || 0,
+    };
+  })()`);
+  await page.click('[data-cb-preview-more]');
+  await waitFor(() => page.evaluate("getComputedStyle(document.querySelector('#cb-preview .cb-preview-actions')).display !== 'none'"), 'narrow actions open');
+  const narrowMenu = await page.evaluate(`(() => {
+    const a = document.querySelector('#cb-preview .cb-preview-actions');
+    const r = a.getBoundingClientRect();
+    return { right: innerWidth - r.right, top: r.top, inside: r.left >= 0 && r.right <= innerWidth + 1 };
+  })()`);
+  // 深色系统主题: 界面 token 改变, 纸面仍为白纸.
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  const light = await page.evaluate(`(() => ({
+    surface: getComputedStyle(document.body).getPropertyValue('--cb-ui-surface').trim(),
+    paper: getComputedStyle(document.querySelector('#cb-preview .cb-paper')).backgroundColor,
+  }))()`);
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await sleep(150);
+  const dark = await page.evaluate(`(() => ({
+    surface: getComputedStyle(document.body).getPropertyValue('--cb-ui-surface').trim(),
+    paper: getComputedStyle(document.querySelector('#cb-preview .cb-paper')).backgroundColor,
+    scheme: getComputedStyle(document.documentElement).colorScheme,
+  }))()`);
+  const ok = filterEmpty.text.includes('没有匹配') && filterEmpty.count === '0 项' &&
+    searchEmpty.text.includes('没有找到') && searchEmpty.count === '0 项' &&
+    searchEmpty.viewButtons.includes('list') && searchEmpty.viewButtons.includes('grid') &&
+    searchEmpty.deskLinks === 1 && !searchEmpty.deskLayout && searchEmpty.emptyRows === 0 &&
+    narrow.overflow && narrow.mainW <= 48 * 800 / 100 + 1 && narrow.panelW >= 400 &&
+    narrow.toolbarOverflow && narrow.more !== 'none' && narrow.actions === 'none' &&
+    narrow.paperW > 250 && narrowMenu.inside && narrowMenu.right <= 20 &&
+    light.surface !== dark.surface && light.paper === 'rgb(255, 255, 255)' && dark.paper === light.paper &&
+    /dark/.test(dark.scheme) && pageErrors.length === 0;
+  rec('A4 filter, search empty state, narrow 800 split and dark tokens', ok,
+    JSON.stringify({ filterEmpty, searchEmpty, narrow, narrowMenu, light, dark, errors: pageErrors }));
+});
+
+await runScenario('A5 4K DPR 1.5 grid 9->4 columns and 17px paper 1360', async () => {
+  const { page, pageErrors } = await fresh(1440, 900);
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 2560, height: 1440, deviceScaleFactor: 1.5, mobile: false });
+  await page.goto(BASE + '/?sort=Name:Asc&hidden=0');
+  await waitFor(() => page.evaluate("devicePixelRatio === 1.5 && !!document.querySelector('#cb-view-list')"), '4k list');
+  await page.click('[data-cb-view="grid"]');
+  await waitFor(() => page.evaluate("!document.querySelector('#cb-view-grid').hidden"), '4k grid');
+  const full = await page.evaluate("getComputedStyle(document.querySelector('.cb-shelf-files')).gridTemplateColumns.split(' ').filter(Boolean).length");
+  // 打开预览: 主区收窄, 文件列 9 -> 4.
+  await page.click('#cb-view-grid .cb-grid-item[data-native-path-encoded="a.md"] .cb-picture');
+  await waitFor(() => page.evaluate("!document.getElementById('cb-preview').hidden"), '4k preview');
+  const split = await page.evaluate(`(() => ({
+    cols: getComputedStyle(document.querySelector('.cb-shelf-files')).gridTemplateColumns.split(' ').filter(Boolean).length,
+    mainW: document.querySelector('main.cb-main').getBoundingClientRect().width,
+    panelW: document.getElementById('cb-preview').getBoundingClientRect().width,
+    overflow: document.documentElement.scrollWidth <= innerWidth + 1,
+  }))()`);
+  // 独立阅读/书桌纸面: 17px 正文可达 1360px (默认 80em)，侧栏目录 210px.
+  const paperDir = join(fixture, 'paper4k');
+  mkdirSync(paperDir, { recursive: true });
+  const text = Array.from({ length: 80 }, (_, i) => `${i} ${'一段足够换行的文字。'.repeat(20)}`).join('\n\n');
+  writeFileSync(join(paperDir, 'chapter.md'), '# Chapter\n\n' + text);
+  await page.evaluate("localStorage.setItem('cb-browse-view','desk')");
+  await page.goto(BASE + '/paper4k?sort=Name:Asc&hidden=0');
+  await waitFor(() => page.evaluate("!!document.querySelector('.desk-row[title=\"chapter.md\"]')"), '4k paper row');
+  await page.click('.desk-row[title="chapter.md"]');
+  await waitFor(() => page.evaluate("!!document.querySelector('.desk-content .cb-paper p') && !!document.querySelector('.desk-bar .paper-bar')"), '4k paper open');
+  const paper = await page.evaluate(`(() => {
+    const p = document.querySelector('.desk-content .cb-paper p');
+    const toc = document.querySelector('.desk-content #TOC');
+    return {
+      width: p.getBoundingClientRect().width,
+      fontSize: getComputedStyle(document.querySelector('.desk-content .cb-paper')).fontSize,
+      toc: toc?.offsetWidth || 0,
+      barInToolbar: !!document.querySelector('.desk-bar .paper-bar'),
+      overflow: document.documentElement.scrollWidth <= innerWidth + 1,
+    };
+  })()`);
+  rmSync(paperDir, { recursive: true, force: true });
+  const ok = full === 9 && split.cols === 4 && split.mainW <= 48 * 2560 / 100 &&
+    split.panelW > split.mainW && split.overflow &&
+    paper.width === 1360 && paper.fontSize === '17px' && paper.toc === 210 &&
+    paper.barInToolbar && paper.overflow && pageErrors.length === 0;
+  rec('A5 4K DPR 1.5 grid 9->4 columns and 17px paper 1360', ok,
+    JSON.stringify({ full, split, paper, errors: pageErrors }));
+});
+
+await runScenario('A6 desk unified shell: focus, locate current and topbar search', async () => {
+  const { page, pageErrors } = await fresh(1440, 900, true);
+  await waitFor(() => page.evaluate("!!document.querySelector('.desk-row[title=\"a.md\"]')"), 'desk ready');
+  const shell = await page.evaluate(`(() => {
+    const top = document.querySelector('.cb-desk-shell header.cb-topbar');
+    const row = document.querySelector('.desk-row[title="a.md"]');
+    return {
+      top: !!top,
+      brand: top.querySelector('.cb-brand-name')?.textContent,
+      views: [...top.querySelectorAll('[data-cb-view]')].map(el => [el.dataset.cbView, el.getAttribute('aria-pressed')]),
+      finder: !!top.querySelector('details.cb-finder form.cb-search #cb-desk-search-q'),
+      refresh: !!top.querySelector('#desk-refresh'),
+      more: !!top.querySelector('details.cb-more #desk-more'),
+      rail: !!document.querySelector('.desk-files .desk-list'),
+      filter: !!document.querySelector('#desk-filter'),
+      sort: !!document.querySelector('#desk-sort'),
+      counts: [...document.querySelectorAll('.desk-tools .cb-count-btn')].map(el => el.textContent.trim()),
+      stem: row.querySelector('.cb-name-stem')?.textContent,
+      suffix: row.querySelector('.cb-name-suffix')?.textContent,
+      symbol: !!row.querySelector('.cb-symbol'),
+      native: !!document.querySelector('meta[name="cb-native-open-token"],[data-cb-action="native"]'),
+    };
+  })()`);
+  await page.click('.desk-row[title="a.md"]');
+  await waitFor(() => page.evaluate("!!document.querySelector('.desk-content .cb-paper p') && !!document.querySelector('.desk-bar .paper-bar')"), 'desk open a.md');
+  const reader = await page.evaluate(`(() => {
+    const bar = document.querySelector('.desk-bar');
+    return {
+      title: document.querySelector('#desk-title').textContent.trim(),
+      barInToolbar: !!bar.querySelector('.paper-bar'),
+      docOwnBar: !!document.querySelector('.desk-content .cb-paper > .paper-bar'),
+      locateDisabled: document.querySelector('#desk-locate').disabled,
+      openHref: document.querySelector('#desk-open').getAttribute('href'),
+      downloadHref: document.querySelector('#desk-download').getAttribute('href'),
+      sourceHidden: document.querySelector('#desk-source').hidden,
+    };
+  })()`);
+  await page.click('#desk-focus');
+  await waitFor(() => page.evaluate("document.querySelector('.cb-desk-body').classList.contains('desk-focused') && getComputedStyle(document.querySelector('.desk-files')).display === 'none'"), 'desk focused');
+  await page.click('#desk-focus');
+  await waitFor(() => page.evaluate("!document.querySelector('.cb-desk-body').classList.contains('desk-focused') && getComputedStyle(document.querySelector('.desk-files')).display !== 'none'"), 'desk unfocused');
+  // 进入子目录再读 reading.md, 回根后定位当前回到 adir 并选中 reading.md.
+  await page.click('.desk-row[title="adir"]');
+  await waitFor(() => page.evaluate("!!document.querySelector('.desk-row[title=\"reading.md\"]')"), 'desk adir');
+  await page.click('.desk-row[title="reading.md"]');
+  await waitFor(() => page.evaluate("document.querySelector('.desk-content .cb-paper')?.textContent.includes('Reading navigation')"), 'desk reading open');
+  await page.click('#desk-up');
+  await waitFor(() => page.evaluate("!!document.querySelector('.desk-row[title=\"adir\"]') && history.state?.cb.path === ''"), 'desk root');
+  const kept = await page.evaluate(`(() => ({
+    opened: history.state.cb.opened,
+    locateDisabled: document.querySelector('#desk-locate').disabled,
+    content: document.querySelector('.desk-content .cb-paper')?.textContent.includes('Reading navigation'),
+  }))()`);
+  await page.click('#desk-locate');
+  await waitFor(() => page.evaluate("history.state?.cb.path === 'adir' && document.querySelector('.desk-target')?.title === 'reading.md'"), 'desk locate current');
+  const located = await page.evaluate(`(() => ({
+    path: history.state.cb.path, selected: history.state.cb.selected,
+    opened: history.state.cb.opened,
+    target: document.querySelector('.desk-list .desk-target')?.title,
+    content: document.querySelector('.desk-content .cb-paper')?.textContent.includes('Reading navigation'),
+  }))()`);
+  // 顶栏搜索从书桌进入跨目录搜索页, 保留规则, 搜索页有回书桌动作.
+  await page.click('.cb-desk-shell details.cb-finder > summary');
+  await waitFor(() => page.evaluate("document.querySelector('#cb-desk-search-q').checkVisibility()"), 'desk finder visible');
+  await page.evaluate("document.querySelector('#cb-desk-search-q').focus()");
+  await page.send('Input.insertText', { text: 'reading' });
+  const searchLoad = waitForLoad(page);
+  await page.click('.cb-desk-shell .cb-finder-pop .cb-search-submit');
+  await searchLoad;
+  await waitFor(() => page.evaluate("location.pathname === '/__/search' && !!document.querySelector('#cb-view-list tr.cb-row[data-browser-entry]')"), 'desk search results');
+  const search = await page.evaluate(`(() => {
+    const u = new URL(location.href);
+    const row = [...document.querySelectorAll('#cb-view-list tr.cb-row[data-browser-entry]')].find(r => r.title === 'reading.md');
+    return {
+      q: u.searchParams.get('q'), sort: u.searchParams.get('sort'), hidden: u.searchParams.get('hidden'),
+      topbar: !!document.querySelector('header.cb-topbar'),
+      views: [...document.querySelectorAll('.cb-view-group [data-cb-view]')].map(el => el.dataset.cbView),
+      deskLinks: document.querySelectorAll('.cb-desk-link').length,
+      rowLocation: row?.querySelectorAll('td')[1]?.textContent.trim(),
+      deskLayout: !!document.querySelector('.cb-desk-shell,.desk-files'),
+    };
+  })()`);
+  const ok = shell.top && shell.brand === 'Chapbook' &&
+    shell.views.some(v => v[0] === 'desk' && v[1] === 'true') &&
+    shell.views.some(v => v[0] === 'list') && shell.views.some(v => v[0] === 'grid') &&
+    shell.finder && shell.refresh && shell.more && shell.rail && shell.filter && shell.sort &&
+    shell.counts.length === 2 && shell.stem === 'a' && shell.suffix === '.md' && shell.symbol && !shell.native &&
+    reader.title === 'a.md' && reader.barInToolbar && !reader.docOwnBar &&
+    !reader.locateDisabled && reader.openHref.includes('?sort=Name:Asc') &&
+    reader.downloadHref.includes('download=1') && reader.sourceHidden &&
+    kept.opened === 'adir/reading.md' && !kept.locateDisabled && kept.content &&
+    located.path === 'adir' && located.selected === 'adir/reading.md' &&
+    located.opened === 'adir/reading.md' && located.target === 'reading.md' && located.content &&
+    search.q === 'reading' && search.sort === 'Name:Asc' && search.hidden === '0' &&
+    search.topbar && search.views.includes('list') && search.views.includes('grid') &&
+    search.deskLinks === 1 && search.rowLocation === 'adir' && !search.deskLayout &&
+    pageErrors.length === 0;
+  rec('A6 desk unified shell: focus, locate current and topbar search', ok,
+    JSON.stringify({ shell, reader, kept, located, search, errors: pageErrors }));
 });
 
 // 4K / 150%：量渲染后的段落（Org 另有内层 main），而不是纸面容器或 CSS 变量。

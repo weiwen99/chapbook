@@ -317,6 +317,8 @@
   const PREF_VIEW = 'cb-browse-view'; // 'desk' | 'list' | 'grid'
   const PREF_SORT = 'cb-sort'; // 'Column:Order'
   const PREF_HIDDEN = 'cb-hidden'; // '1' | '0'
+  const PREF_DENSITY = 'cb-density'; // 'standard' | 'compact'
+  const PREF_EXTRA_COLS = 'cb-extra-cols'; // '1' | '0'
   const LEGACY_MODE_KEY = 'cb-mode'; // 旧二级模式偏好: 'tree'
   const LEGACY_VIEW_KEY = 'cb-view'; // 旧列表/网格偏好: 'list' | 'grid'
 
@@ -359,6 +361,14 @@
     return isValidHidden(value) ? value === '1' : DEFAULT_HIDDEN;
   }
 
+  function loadDensityPref() {
+    return readPref(PREF_DENSITY) === 'compact' ? 'compact' : 'standard';
+  }
+
+  function loadExtraColsPref() {
+    return readPref(PREF_EXTRA_COLS) === '1';
+  }
+
   function persistView(view) {
     writePref(PREF_VIEW, view);
   }
@@ -368,12 +378,19 @@
   function persistHidden(hidden) {
     writePref(PREF_HIDDEN, hidden ? '1' : '0');
   }
+  function persistDensity(density) {
+    writePref(PREF_DENSITY, density === 'compact' ? 'compact' : 'standard');
+  }
+  function persistExtraCols(enabled) {
+    writePref(PREF_EXTRA_COLS, enabled ? '1' : '0');
+  }
 
   /* ---------- 浏览状态 ---------- */
 
   // kind: 内容区语义 (directory|search|reading); view: 活跃浏览视图或 null;
   // path: 内容区目标的编码 identity ('' 为服务根; search 恒为 '');
-  // q: 搜索查询 (仅 search); opened/openedKind: 预览区打开条目; selected: 选中条目.
+  // q: 搜索查询 (仅 search); opened/openedKind: 预览/阅读打开的条目;
+  // selected: 选中条目 (只移选, 不自动切换打开内容).
   const state = {
     kind: 'directory',
     view: null,
@@ -385,16 +402,17 @@
     selected: null,
   };
 
-  // 列表请求仅允许当前规则版本提交。
   let optionsVersion = 0;
   let initialized = false;
-  // 本次文档加载是否消费了有效 managed 快照 (冷访问才回落共享偏好).
+  let filterText = ''; // 当前目录筛选 (仅本页; 不写 URL/偏好/历史)
+  let density = 'standard';
+  let extraCols = false;
+  const viewScrolls = { list: 0, grid: 0 };
 
   function isBrowseView() {
     return state.view === 'list' || state.view === 'grid';
   }
 
-  // 服务器页面语义 (body data-cb-surface); 缺失时不激活浏览增强 (fail-closed).
   function bodySurface() {
     const body = document.body;
     const explicit = body && body.dataset ? body.dataset.cbSurface : null;
@@ -404,7 +422,6 @@
     return null;
   }
 
-  // 当前 URL 的路径 identity (canonical 编码, 无前导斜杠; 非法 → null).
   function locationEncodedPath() {
     const pathname = location.pathname;
     if (pathname === '/' || pathname === '') return '';
@@ -425,7 +442,6 @@
     return new URL(location.href).searchParams;
   }
 
-  // 显式 URL 规则: 缺失/非法返回 null (非法值服务端已 404, 不会到达这里).
   function explicitUrlRules() {
     const params = urlParams();
     const sort = params.get('sort');
@@ -436,10 +452,6 @@
     };
   }
 
-  // 浏览上下文 URL: 只带 q (search) 与 sort/hidden, 绝不携带 layout/fragment/
-  // download/view 等传输模式; hash 由调用方决定 (同文档延续, 新文档丢弃).
-  // sort/hidden 手工拼装: 保持服务端 `Column:Order` 字面冒号形式 (URLSearchParams
-  // 会把 ':' 编码为 %3A); q 经 form 语义编码 (与搜索表单提交一致).
   function contextUrl(kind, encodedPath, query, hash) {
     const base = kind === 'search' ? '/__/search' : '/' + encodedPath;
     const parts = [];
@@ -453,7 +465,6 @@
     return new URL(base + '?' + parts.join('&') + (hash || ''), location.origin);
   }
 
-  // UI 导航沿用有效条目规则; transport identity 始终由纯 actionUrl 构造.
   function browseActionUrl(encodedPath, mode) {
     const url = actionUrl(encodedPath, mode);
     if (url && mode !== 'download') {
@@ -463,7 +474,6 @@
     return url;
   }
 
-  // 当前 URL 就地更新为有效规则 (保留其他参数与 hash); 用于同位置控件变化.
   function currentEntryUrlWithRules() {
     const url = new URL(location.href);
     const rest = url.search
@@ -486,16 +496,15 @@
     return url;
   }
 
-  // 独立阅读位置 (px): 只有阅读表面 (阅读目标且无浏览视图) 记录窗口滚动 —
+  // 独立阅读位置 (px): 独立阅读页记录窗口滚动; 浏览视图的已打开文档位置
+  // 由纸面脚本按同源路径偏好 (cb-offset:<path>) 持久化, 切换视图时另经 handoff
+  // 的 scroll 字段显式交接.
   function readingScrollY() {
     if (state.kind !== 'reading' || state.view !== null) return null;
     const y = window.scrollY;
     return Number.isFinite(y) && y > 0 ? Math.round(y) : 0;
   }
 
-  // 恢复窗口滚动位置: 立即应用一次, 文档未完全加载时在 load 后再应用一次
-  // (图片/字体撑高文档后 scrollTo 不被截断到旧高度). 显式 instant: 文档页 CSS
-  // 的 scroll-behavior: smooth 不得把恢复变成动画 (恢复必须是确定落点).
   function restoreReadingScroll(y) {
     if (typeof y !== 'number' || !Number.isFinite(y) || y <= 0) return;
     const apply = function () {
@@ -524,22 +533,17 @@
     };
   }
 
-  // 同位置控件变化: 只更新当前历史项 (URL 与快照), 不新增历史, 不写偏好.
   function replaceCurrentEntry(url) {
     history.replaceState({ cb: snapshotNow() }, '', url ? url.href : location.href);
   }
 
-  // 真实路径/搜索导航: 新增一个携带快照的目标项.
   function pushEntry(url) {
     history.pushState({ cb: snapshotNow() }, '', url.href);
   }
 
-  // 所有入口（包括书桌自己的 popstate/pageshow）在应用历史前先验地址。
-  // 旧阅读项必须借完整文件页确认身份，再交接给父目录，不能请求文件的目录 JSON。
   function readSnapshot() {
     const raw = history.state?.cb;
     if (!isValidSnapshot(raw) || !snapshotMatchesLocation(raw)) return null;
-    // v1 只传递浏览字段。丢弃额外字段，不把它们带到交接或未来的恢复中。
     const { v, surface, view, path, q, hash, scroll, sort, hidden, opened, openedKind, selected } = raw;
     const value = { v, surface, view, path, q, hash, scroll, sort, hidden, opened, openedKind, selected };
     if (Object.keys(raw).some(key => !Object.hasOwn(value, key))) {
@@ -556,7 +560,6 @@
     };
   }
 
-  // 快照只有在与当前 URL 上下文一致时才可消费 (reload/popstate/BFCache).
   function snapshotMatchesLocation(snapshot) {
     if (snapshot.surface === 'search') {
       if (!isSearchLocation()) return false;
@@ -580,15 +583,17 @@
     state.selected = snapshot.selected;
   }
 
-  // 升级旧项或原地切换布局用 replace；用户主动进入另一页用 push。
+  // 升级旧项或原地切换视图用 replace；用户主动进入另一页用 push。
+  // 完整页边界: 任何涉及书桌的视图切换都经 location.reload() 重新取可信页/token.
   function handoff(target, view) {
     state.view = view;
     state.kind = target.kind;
     state.path = target.path;
     state.q = target.kind === 'search' ? state.q : null;
-    state.opened = target.opened;
+    state.opened = target.opened ?? null;
     state.openedKind = target.openedKind || null;
-    state.selected = target.locate;
+    state.selected = target.locate ?? null;
+    filterText = '';
     const sameLocation = target.sameLocation === true;
     const url = contextUrl(
       target.kind,
@@ -597,13 +602,13 @@
       target.hash ?? (sameLocation ? location.hash : '')
     );
     const cb = snapshotNow();
-    if (view === 'desk' && state.opened) cb.scroll = target.scroll ?? null;
+    if (target.scroll !== undefined && target.scroll !== null) cb.scroll = target.scroll;
     if (sameLocation) history.replaceState({ cb }, '', url.href);
     else history.pushState({ cb }, '', url.href);
     location.reload();
   }
 
-  /* ---------- 工具区控件 (视图 / 隐藏 / 排序) ---------- */
+  /* ---------- 工具区控件 (视图 / 隐藏 / 排序 / 密度 / 额外列) ---------- */
 
   function viewButtons() {
     return $$('[data-cb-view]');
@@ -611,6 +616,14 @@
 
   function hiddenToggle() {
     return $('[data-cb-hidden-toggle]');
+  }
+
+  function compactToggle() {
+    return $('[data-cb-compact-toggle]');
+  }
+
+  function extraColsToggle() {
+    return $('[data-cb-extra-cols-toggle]');
   }
 
   function sortControl() {
@@ -623,17 +636,40 @@
     return $$('a[data-cb-sort]');
   }
 
-  // 搜索表单 = 共享工具区 + 独立阅读导航的桌面/移动副本 (同一 action, 各自
-  // 独立 id): 显示规则字段逐份同步, 任一可见表单提交都携带当前规则.
+  // 搜索表单 = 顶栏查找弹层 + 搜索页工具条 (同一 action, 各自独立 id):
+  // 显示规则字段逐份同步, 任一可见表单提交都携带当前规则.
   function searchForms() {
     return $$('form.cb-search');
   }
 
-  // 客户端就绪后启用浏览控件，同步有效规则。
+  function applyDisplayPrefs() {
+    const main = $('main.cb-main');
+    if (!main) return;
+    main.classList.toggle('cb-grid-active', state.view === 'grid');
+    main.classList.toggle('cb-compact', density === 'compact');
+    main.classList.toggle('cb-more-cols', extraCols);
+  }
+
+  function syncPreviewToggleButton() {
+    const toggle = $('[data-cb-preview-toggle]');
+    if (!toggle) return;
+    const open = !!(panel() && !panel().hidden);
+    toggle.setAttribute('aria-pressed', open ? 'true' : 'false');
+    toggle.setAttribute('aria-label', open ? '收起预览' : '预览选中文件');
+    toggle.setAttribute('data-cb-tip', open ? '收起预览' : '预览');
+    const label = toggle.querySelector('.cb-btn-label');
+    if (label) label.textContent = open ? '收起预览' : '预览';
+  }
+
+  // 客户端就绪后启用浏览控件，同步有效规则.
   function syncControlState() {
+    $$('[data-cb-js-only]').forEach(function (el) {
+      el.removeAttribute('hidden');
+    });
     viewButtons().forEach(function (btn) {
       btn.removeAttribute('aria-disabled');
-      btn.setAttribute('data-cb-tip', btn.getAttribute('aria-label'));
+      const label = btn.getAttribute('aria-label') || '';
+      if (label) btn.setAttribute('data-cb-tip', label);
       const active = btn.getAttribute('data-cb-view') === state.view;
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
       // 视图入口的渐进增强 href (列表 anchor) 延续有效显示规则.
@@ -664,6 +700,16 @@
           })
         );
       }
+    }
+    const compact = compactToggle();
+    if (compact) {
+      compact.removeAttribute('aria-disabled');
+      compact.setAttribute('aria-pressed', density === 'compact' ? 'true' : 'false');
+    }
+    const extras = extraColsToggle();
+    if (extras) {
+      extras.removeAttribute('aria-disabled');
+      extras.setAttribute('aria-pressed', extraCols ? 'true' : 'false');
     }
     const control = sortControl();
     if (control) {
@@ -700,6 +746,8 @@
       if (sortField) sortField.value = state.rules.sort;
       if (hiddenField) hiddenField.value = state.rules.hidden ? '1' : '0';
     });
+    applyDisplayPrefs();
+    syncPreviewToggleButton();
     syncReadingNav();
   }
 
@@ -905,352 +953,625 @@
     installReadingNavHeight(nav);
   }
 
-  /* ---------- 列表/网格条目与选中 ---------- */
+
+  /* ---------- 列表/网格条目、选择与按需筛选 ---------- */
 
   const ENTRY_SELECTOR = '[data-browser-entry]';
-  const ACTION_SELECTOR = '[data-cb-action]';
-  const PANEL_SELECTOR = '#cb-preview';
-  // 需要 panel target 才能启用的工具栏按钮 (close 永远可用)
-  const TARGET_ACTIONS = { full: true, new: true, download: true, native: true };
-
-  let selectedIndex = -1; // 内存光标: 当前视图内选中行下标 (identity 镜像进 state)
+  let selectedIndex = -1;
 
   function entryHost() {
-    return state.view === 'grid' ? $('#cb-view-grid') : $('#cb-view-list');
+    if (state.view === 'desk') return $('.desk-list');
+    if (state.view === 'grid') return $('#cb-view-grid');
+    return $('#cb-view-list');
   }
 
   function visibleEntries() {
     const host = entryHost();
-    return host ? $$(ENTRY_SELECTOR, host) : [];
+    if (!host) return [];
+    return $$(ENTRY_SELECTOR, host).filter(function (el) {
+      return !el.hidden && !el.hasAttribute('hidden');
+    });
   }
 
-  // 行/面板唯一 action target: 属性缺失或非法 → null (禁用全部 action)。
   function encodedPathOf(el) {
-    if (!el || !el.dataset) return null;
-    const value = el.dataset.nativePathEncoded;
-    if (value === undefined || !isValidEncodedPath(value)) return null;
-    return value;
+    const value = el.getAttribute('data-native-path-encoded');
+    return isValidEncodedPath(value) ? value : null;
   }
 
   function entryKindOf(el) {
-    return el && el.dataset ? el.dataset.kind || null : null;
+    const kind = el.getAttribute('data-kind');
+    return kind === 'dir' ? 'dir' : 'file';
   }
 
   function findEntryByIdentity(identity) {
-    if (identity === null) return null;
-    const found = visibleEntries().find(function (el) {
-      return encodedPathOf(el) === identity;
-    });
-    return found || null;
+    if (identity === null || identity === undefined) return null;
+    const all = $$(ENTRY_SELECTOR);
+    for (const el of all) {
+      if (encodedPathOf(el) === identity) return el;
+    }
+    return null;
   }
 
-  function removeEntrySelection() {
-    visibleEntries().forEach(function (el) {
-      el.classList.remove('cb-selected');
-    });
+  function entryHiddenByRules(identity) {
+    return identity !== null && isHiddenEncodedPath(identity);
   }
 
-  // 该行在新 hidden 规则下是否仍可见: 无 identity 的显示行不可判定 → 视为可见
-  // (非 UTF-8 display-only 行由服务端过滤规则决定).
-  function entryHiddenByRules(el) {
-    const identity = encodedPathOf(el);
-    if (identity === null || identity === '') return false;
-    return isHiddenEncodedPath(identity);
-  }
-
-  // Q17 隐藏焦点回退候选: 从当前光标起最近可见条目 (优先向后); 无选中 → null.
+  // 隐藏当前选中的最后一个可见项时，优先落到相邻可见项 (不自动打开).
   function fallbackSelectionForHide() {
     if (selectedIndex < 0) return null;
     const entries = visibleEntries();
     const visible = entries.map(function (el) {
-      return !entryHiddenByRules(el);
+      const identity = encodedPathOf(el);
+      return identity === null || identity === '' || !isHiddenEncodedPath(identity);
     });
     const idx = nearestVisibleIndex(visible, selectedIndex);
     return idx < 0 ? null : encodedPathOf(entries[idx]);
   }
 
+  function selectedEntry() {
+    const entries = visibleEntries();
+    if (!entries.length) return null;
+    if (selectedIndex >= 0 && selectedIndex < entries.length) return entries[selectedIndex];
+    if (state.selected !== null) {
+      const found = entries.find(el => encodedPathOf(el) === state.selected);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function selectedTarget() {
+    const entry = selectedEntry();
+    const identity = entry ? encodedPathOf(entry) : state.selected;
+    return identity !== null && identity !== undefined ? identity : null;
+  }
+
+  function selectedEntryKind() {
+    const entry = selectedEntry();
+    return entry ? entryKindOf(entry) : (state.openedKind === 'directory' ? 'dir' : 'file');
+  }
+
+  function pinHostFor(entry) {
+    if (entry.classList.contains('cb-grid-item')) return entry;
+    return entry.querySelector('.cb-name') || entry;
+  }
+
+  function refreshEntryStates() {
+    // 列表与网格是同一批条目的两份 DOM. 选中/打开状态只落在当前激活视图,
+    // 避免隐藏副本里的同名行成为 querySelector/辅助技术的重复状态目标.
+    $$(ENTRY_SELECTOR).forEach(function (el) {
+      el.classList.remove('cb-selected', 'cb-opened');
+      if (el.classList.contains('desk-row')) el.classList.remove('desk-target');
+      el.removeAttribute('aria-current');
+      el.removeAttribute('aria-selected');
+      el.querySelectorAll('.cb-pin[data-cb-state-pin]').forEach(function (node) { node.remove(); });
+      if (el.hasAttribute('data-cb-base-label')) {
+        el.setAttribute('aria-label', el.getAttribute('data-cb-base-label') || '');
+      }
+    });
+    const scope = (state.view === 'list' || state.view === 'grid') ? entryHost() : document;
+    if (!scope) return;
+    $$(ENTRY_SELECTOR, scope).forEach(function (el) {
+      const identity = encodedPathOf(el);
+      const selected = identity !== null && state.selected !== null && identity === state.selected;
+      const opened = identity !== null && state.opened !== null && identity === state.opened;
+      el.classList.toggle('cb-selected', selected);
+      if (el.classList.contains('desk-row')) el.classList.toggle('desk-target', selected);
+      el.classList.toggle('cb-opened', opened);
+      if (opened) el.setAttribute('aria-current', 'true');
+      if (selected) el.setAttribute('aria-selected', 'true');
+      if (!el.hasAttribute('data-cb-base-label')) {
+        el.setAttribute('data-cb-base-label', el.getAttribute('aria-label') || el.getAttribute('title') || '');
+      }
+      const base = el.getAttribute('data-cb-base-label') || '';
+      let suffix = '';
+      if (selected) suffix += '，已选中';
+      if (opened) suffix += state.view === 'desk' ? '，正在阅读' : '，正在预览';
+      el.setAttribute('aria-label', base + suffix);
+      if (opened) {
+        const pin = document.createElement('span');
+        pin.className = 'cb-pin cb-pin-preview';
+        pin.setAttribute('data-cb-state-pin', '');
+        pin.innerHTML = '<svg class="cb-ui-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6q-5-3-10-1v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>';
+        pin.append(document.createTextNode(state.view === 'desk' ? '阅读中' : '预览中'));
+        const host = pinHostFor(el);
+        if (host) host.append(pin);
+      }
+    });
+  }
+
+  function refreshFootStatus() {
+    const chosen = $('[data-cb-foot-chosen]');
+    if (!chosen) return;
+    let target = null;
+    let mode = '';
+    if (state.selected !== null) {
+      const selEntry = findEntryByIdentity(state.selected);
+      if (selEntry) {
+        target = selEntry;
+        mode = 'selected';
+      }
+    }
+    if (!target && state.opened !== null) {
+      const openedEntry = findEntryByIdentity(state.opened);
+      if (openedEntry) {
+        target = openedEntry;
+        mode = state.view === 'desk' ? 'reading' : 'opened';
+      }
+    }
+    if (!target) {
+      chosen.textContent = '';
+      return;
+    }
+    const name = target.getAttribute('title') || '';
+    const strong = document.createElement('strong');
+    strong.textContent = name;
+    chosen.replaceChildren(
+      document.createTextNode(mode === 'selected' ? '已选 ' : (state.view === 'desk' ? '正在读 ' : '正在预览 ')),
+      strong
+    );
+  }
+
   function clearEntrySelection(opts) {
-    removeEntrySelection();
     selectedIndex = -1;
     state.selected = null;
+    refreshEntryStates();
+    refreshFootStatus();
     if (!(opts && opts.silent)) replaceCurrentEntry();
   }
 
   function selectIndex(index, opts) {
     const entries = visibleEntries();
-    if (entries.length === 0) {
+    if (!entries.length) {
       clearEntrySelection(opts);
       return;
     }
-    const clamped = Math.max(0, Math.min(index, entries.length - 1));
-    removeEntrySelection();
-    selectedIndex = clamped;
-    const entry = entries[clamped];
-    entry.classList.add('cb-selected');
-    entry.scrollIntoView({ block: 'nearest' });
+    const next = Math.max(0, Math.min(entries.length - 1, index));
+    const entry = entries[next];
+    selectedIndex = next;
     state.selected = encodedPathOf(entry);
-    // 选中非 actionable 行立即清空 panel target (绝不复用 stale target);
-    // 打开条目的 identity 不受选中影响.
-    panelTarget = panelTargetForSelection(state.selected, panelTarget);
-    if (panelTarget === null) setActionsEnabled(false);
+    refreshEntryStates();
+    refreshFootStatus();
     if (!(opts && opts.silent)) replaceCurrentEntry();
+    if (!(opts && opts.noScroll)) {
+      entry.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
   }
 
-  function selectEntry(entry) {
-    const idx = visibleEntries().indexOf(entry);
-    if (idx >= 0) selectIndex(idx);
+  function selectEntry(entry, opts) {
+    if (!entry) return false;
+    const entries = visibleEntries();
+    const idx = entries.indexOf(entry);
+    if (idx >= 0) {
+      selectIndex(idx, opts);
+      return true;
+    }
+    const identity = encodedPathOf(entry);
+    if (identity !== null) {
+      state.selected = identity;
+      selectedIndex = -1;
+      refreshEntryStates();
+      refreshFootStatus();
+      if (!(opts && opts.silent)) replaceCurrentEntry();
+      return true;
+    }
+    return false;
   }
 
-  // 按编码 identity 恢复选中 (视图切换/内容重取后; 不猜 index).
   function selectByIdentity(identity, opts) {
     if (identity === null || identity === undefined) {
       clearEntrySelection(opts);
-      return;
+      return false;
     }
-    const idx = visibleEntries().findIndex(function (el) {
-      return encodedPathOf(el) === identity;
-    });
-    if (idx >= 0) {
-      selectIndex(idx, opts);
-    } else {
+    const entries = visibleEntries();
+    const idx = entries.findIndex(el => encodedPathOf(el) === identity);
+    if (idx < 0) {
       clearEntrySelection(opts);
+      return false;
     }
+    selectIndex(idx, opts);
+    return true;
   }
 
-  // 有界移动: 到边界停, 不循环。
   function moveSelection(delta) {
     const entries = visibleEntries();
-    if (entries.length === 0) return;
-    const base = selectedIndex < 0 ? (delta > 0 ? -1 : 0) : selectedIndex;
-    selectIndex(base + delta);
+    if (!entries.length) return false;
+    if (selectedIndex < 0 || selectedIndex >= entries.length) {
+      const current = state.selected !== null
+        ? entries.findIndex(el => encodedPathOf(el) === state.selected)
+        : -1;
+      if (current >= 0) {
+        selectedIndex = current;
+      } else {
+        selectIndex(delta > 0 ? 0 : entries.length - 1);
+        return true;
+      }
+    }
+    const next = selectedIndex + delta;
+    if (next < 0 || next >= entries.length) return false;
+    selectIndex(next);
+    return true;
   }
 
-  function selectedTarget() {
-    const entries = visibleEntries();
-    if (selectedIndex < 0 || selectedIndex >= entries.length) return null;
-    return encodedPathOf(entries[selectedIndex]);
+  function updateViewCounts(dirs, docs, total) {
+    const main = $('main.cb-main');
+    if (!main) return;
+    const dirButton = $('[data-cb-jump="dirs"] b', main);
+    if (dirButton) dirButton.textContent = String(dirs);
+    const fileButton = $('[data-cb-jump="files"] b', main);
+    if (fileButton) fileButton.textContent = String(docs);
+    const footCount = $('[data-cb-foot-count]', main);
+    if (footCount) footCount.textContent = total + ' 项';
   }
 
-  // 选中条目的 data-kind (dir|file): PDF 判定需要 kind + 后缀双条件 —
-  // 目录名 `folder.pdf` 必须按目录处理.
-  function selectedEntryKind() {
-    const entries = visibleEntries();
-    if (selectedIndex < 0 || selectedIndex >= entries.length) return null;
-    return entryKindOf(entries[selectedIndex]);
+  function clearFilter() {
+    filterText = '';
+    const input = $('[data-cb-filter]');
+    if (input) input.value = '';
+    applyFilter();
   }
 
-  // 视图 DOM: list/grid 容器互斥显示 (阅读页无容器); 书桌独立安装.
+  function applyFilter() {
+    const main = $('main.cb-main');
+    if (!main || state.view === 'desk') return;
+    const term = filterText.trim().toLowerCase();
+    $$(ENTRY_SELECTOR, main).forEach(function (el) {
+      const label = (el.getAttribute('title') || '').toLowerCase();
+      const match = !term || label.includes(term);
+      el.hidden = !match;
+    });
+    // list/grid 是同一批条目在两个视图中的副本: 计数只取当前激活视图.
+    const activeEntries = visibleEntries();
+    let visibleTotal = activeEntries.length;
+    let dirs = 0;
+    let docs = 0;
+    activeEntries.forEach(function (el) {
+      if (el.getAttribute('data-kind') === 'dir') dirs += 1;
+      else docs += 1;
+    });
+    // 网格分组标题/货架在筛选后为空时一起收起.
+    $$('.cb-shelf', main).forEach(function (shelf) {
+      const any = $$(ENTRY_SELECTOR, shelf).some(el => !el.hidden);
+      shelf.hidden = !any;
+      const label = shelf.previousElementSibling;
+      if (label && label.classList && label.classList.contains('cb-group-label')) {
+        label.hidden = !any;
+      }
+    });
+    const stack = $('.cb-stack', main);
+    let empty = $('.cb-filter-empty', main);
+    if (term && visibleTotal === 0 && stack) {
+      if (!empty) {
+        empty = document.createElement('div');
+        empty.className = 'cb-empty cb-filter-empty';
+        const text = document.createElement('span');
+        text.textContent = '没有匹配的条目';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cb-btn';
+        btn.setAttribute('data-cb-clear-filter', '');
+        btn.textContent = '清除筛选';
+        empty.append(text, btn);
+        stack.append(empty);
+      }
+      empty.hidden = false;
+    } else if (empty) {
+      empty.remove();
+    }
+    updateViewCounts(dirs, docs, visibleTotal);
+    if (state.selected !== null) {
+      const entries = visibleEntries();
+      const idx = entries.findIndex(el => encodedPathOf(el) === state.selected);
+      if (idx < 0) {
+        selectedIndex = -1;
+        state.selected = null;
+        refreshEntryStates();
+        replaceCurrentEntry();
+      } else {
+        selectedIndex = idx;
+      }
+    }
+    refreshFootStatus();
+  }
+
   function applyViewContainers() {
     const list = $('#cb-view-list');
     const grid = $('#cb-view-grid');
-    if (state.view === 'list') {
-      if (list) list.hidden = false;
-      if (grid) grid.hidden = true;
-    } else if (state.view === 'grid') {
-      if (list) list.hidden = true;
-      if (grid) grid.hidden = false;
-    }
+    if (list) list.hidden = state.view !== 'list';
+    if (grid) grid.hidden = state.view !== 'grid';
   }
-
-  // 重取/视图切换后重标选中行 (identity 驱动, 不用 selectedIndex 反推).
-  function applyEntrySelection(opts) {
-    if (state.selected === null) {
-      clearEntrySelection(opts);
-      return;
-    }
-    selectByIdentity(state.selected, opts);
-  }
-
-  /* ---------- 视图/规则状态转移 ---------- */
 
   function switchToView(next, opts) {
     if ((next !== 'list' && next !== 'grid') || next === state.view) return;
+    const scroller = $('[data-cb-scroll]');
+    if (isBrowseView() && scroller) viewScrolls[state.view] = scroller.scrollTop;
     if (opts && opts.user) persistView(next);
     state.view = next;
     syncControlState();
     applyViewContainers();
-    applyEntrySelection();
+    if (scroller) scroller.scrollTop = viewScrolls[next] || 0;
+    applyFilter();
+    refreshEntryStates();
+    refreshFootStatus();
     replaceCurrentEntry();
   }
 
-  // 隐藏/排序控件变化: 立即提交新规则、当前历史项与用户改动的偏好字段.
-  function applyRulesChange(next) {
-    const change = {};
-    if (next.sort !== undefined && next.sort !== null && next.sort !== state.rules.sort) {
-      change.sort = next.sort;
+  function jumpTo(kind) {
+    const entries = visibleEntries();
+    if (!entries.length) return;
+    const want = kind === 'dirs' ? 'dir' : 'file';
+    const target = entries.find(el => entryKindOf(el) === want);
+    const scroller = $('[data-cb-scroll]');
+    if (target && scroller) {
+      target.scrollIntoView({ block: 'start', inline: 'nearest' });
     }
-    if (next.hidden !== undefined && next.hidden !== null && next.hidden !== state.rules.hidden) {
-      change.hidden = next.hidden;
+  }
+
+  function prepareMain() {
+    $$('[data-cb-js-only]').forEach(el => el.removeAttribute('hidden'));
+    const input = $('[data-cb-filter]');
+    if (input) input.value = filterText;
+  }
+
+  function showListingError(message, retry) {
+    const main = $('main.cb-main');
+    if (!main) return;
+    const old = $('[data-cb-listing-error]', main);
+    if (old) old.remove();
+    const p = document.createElement('p');
+    p.className = 'cb-listing-error';
+    p.setAttribute('role', 'alert');
+    p.setAttribute('data-cb-listing-error', '');
+    p.textContent = message;
+    if (retry) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cb-retry-btn';
+      btn.setAttribute('data-cb-listing-retry', '');
+      btn.textContent = '重试';
+      p.append(' ', btn);
     }
-    if (change.sort === undefined && change.hidden === undefined) return;
-    if (change.hidden === false) {
-      // Q17 焦点回退: 只重标选中/焦点, 不打开回退项, 不改变 pathname/q/hash.
-      state.selected = selectedIndex < 0 ? null : fallbackSelectionForHide();
+    const tools = $('.cb-tools', main);
+    if (tools) tools.after(p);
+    else main.prepend(p);
+  }
+
+  let listingAbort = null;
+  let listingGeneration = 0;
+
+  // 同位置更新列表/网格 (排序/隐藏项): 取同一可信完整页的新主区, 保留预览面板、
+  // 选中/打开 identity 与当前临时筛选; 过期响应在 DOM 替换前丢弃.
+  function refreshListingForRules() {
+    if (!isBrowseView()) return Promise.resolve(false);
+    const gen = ++listingGeneration;
+    if (listingAbort) listingAbort.abort();
+    listingAbort = typeof AbortController === 'function' ? new AbortController() : null;
+    const main = $('main.cb-main');
+    if (!main) return Promise.resolve(false);
+    main.setAttribute('aria-busy', 'true');
+    showListingErrorRemove();
+    const filterInput = document.activeElement && document.activeElement.matches && document.activeElement.matches('[data-cb-filter]')
+      ? document.activeElement
+      : null;
+    const caretStart = filterInput ? filterInput.selectionStart : null;
+    const caretEnd = filterInput ? filterInput.selectionEnd : null;
+    const hadMainFocus = !!(document.activeElement && main.contains(document.activeElement));
+    const oldScroller = $('[data-cb-scroll]', main);
+    const oldScroll = oldScroller ? oldScroller.scrollTop : 0;
+    const reqContext = statesEqualCurrent();
+
+    function current() {
+      return gen === listingGeneration && reqContext();
     }
-    if (change.sort !== undefined) {
-      state.rules.sort = change.sort;
-      persistSort(change.sort);
+
+    function statesEqualCurrent() {
+      const nowKind = state.kind;
+      const nowPath = state.path;
+      const nowQ = state.q;
+      const nowRules = state.rules.sort + '|' + (state.rules.hidden ? '1' : '0');
+      const kindAt = nowKind;
+      const pathAt = nowPath;
+      const qAt = nowQ;
+      const rulesAt = nowRules;
+      return function () {
+        return state.kind === kindAt && state.path === pathAt && state.q === qAt &&
+          (state.rules.sort + '|' + (state.rules.hidden ? '1' : '0')) === rulesAt && isBrowseView();
+      };
     }
-    if (change.hidden !== undefined) {
-      state.rules.hidden = change.hidden;
-      persistHidden(change.hidden);
-    }
-    optionsVersion += 1;
+
+    return fetch(contextUrl(state.kind, state.path, state.q, location.hash), {
+      headers: { Accept: 'text/html' },
+      signal: listingAbort ? listingAbort.signal : undefined,
+    })
+      .then(function (res) {
+        if (!current()) return null;
+        if (!res.ok) {
+          return res.text().then(function (text) {
+            throw new Error(res.status === 400 || res.status === 404 ? '目录不可用' : '读取失败 (' + res.status + ')');
+          });
+        }
+        return res.text();
+      })
+      .then(function (html) {
+        if (html === null || !current()) return false;
+        const parsed = new DOMParser().parseFromString(html, 'text/html');
+        const nextMain = parsed.querySelector('main.cb-main');
+        if (!nextMain) throw new Error('无效的列表响应');
+        const sortAttr = parsed.body.getAttribute('data-cb-sort');
+        const hiddenAttr = parsed.body.getAttribute('data-cb-hidden');
+        const nextKind = parsed.body.getAttribute('data-cb-surface');
+        const nextPath = parsed.body.getAttribute('data-native-path-encoded');
+        const nextQuery = parsed.body.getAttribute('data-cb-query');
+        if (sortAttr !== state.rules.sort || hiddenAttr !== (state.rules.hidden ? '1' : '0') ||
+            nextKind !== state.kind || nextPath !== state.path ||
+            (state.kind === 'search' && nextQuery !== state.q)) {
+          throw new Error('列表响应与请求上下文不一致');
+        }
+        const live = $('main.cb-main');
+        if (!live) return false;
+        live.replaceWith(nextMain);
+        liveMainReady(nextMain, oldScroll, filterInput, caretStart, caretEnd, hadMainFocus);
+        return true;
+      })
+      .catch(function (err) {
+        if (err && err.name === 'AbortError') return false;
+        if (!current()) return false;
+        const live = $('main.cb-main');
+        if (live) live.removeAttribute('aria-busy');
+        showListingError('无法刷新列表：' + (err && err.message ? err.message : String(err)), true);
+        return false;
+      });
+  }
+
+  function showListingErrorRemove() {
+    const old = $('[data-cb-listing-error]');
+    if (old) old.remove();
+  }
+
+  function liveMainReady(nextMain, oldScroll, filterInput, caretStart, caretEnd, hadMainFocus) {
+    document.body.dataset.cbSort = state.rules.sort;
+    document.body.dataset.cbHidden = state.rules.hidden ? '1' : '0';
+    prepareMain();
     syncControlState();
-    replaceCurrentEntry(currentEntryUrlWithRules());
-    // 只安装服务器生成的条目区, 保留已打开文档的 live DOM 与本机打开能力.
-    refreshListingForRules();
-    if (state.opened !== null && state.openedKind === 'directory') {
+    applyViewContainers();
+    applyFilter();
+    refreshEntryStates();
+    refreshFootStatus();
+    const scroller = $('[data-cb-scroll]', nextMain);
+    if (scroller) scroller.scrollTop = oldScroll || 0;
+    installPageScrollThumb();
+    wireDetails(nextMain);
+    nextMain.removeAttribute('aria-busy');
+    const active = document.activeElement;
+    if (filterInput) {
+      const nextInput = $('[data-cb-filter]', nextMain);
+      if (nextInput) {
+        nextInput.focus();
+        if (caretStart !== null && caretStart !== undefined) {
+          try { nextInput.setSelectionRange(caretStart, caretEnd); } catch (err) { /* 忽略 */ }
+        }
+      }
+    } else if (hadMainFocus) {
+      const sel = selectedEntry() || $('[data-cb-filter]', nextMain) || nextMain;
+      if (sel && typeof sel.focus === 'function') {
+        if (!sel.hasAttribute('tabindex')) sel.setAttribute('tabindex', '-1');
+        sel.focus({ preventScroll: true });
+      }
+    }
+    replaceCurrentEntry();
+    if (state.openedKind === 'directory' && state.opened) {
       openPreview(state.opened, 'dir', { silent: true });
     }
   }
 
-  let listingAbort = null;
-
-  function cancelListingRefresh() {
-    if (listingAbort) listingAbort.abort();
-    listingAbort = null;
-    const status = $('[data-cb-listing-status]');
-    if (status) status.remove();
-    const main = $('main.cb-main');
-    if (main) {
-      main.hidden = false;
-      main.removeAttribute('aria-busy');
+  // 排序/隐藏项切换: 只写用户主动改动的偏好；选择 identity 保留, 隐藏选中项
+  // 不打开替代条目; 列表内容从同 URL 信任页刷新 (桌面端另经 desk 增量刷新).
+  function applyRulesChange(next) {
+    const wantedSort = next.sort !== undefined ? next.sort : state.rules.sort;
+    const wantedHidden = next.hidden !== undefined ? next.hidden : state.rules.hidden;
+    if (!isValidSort(wantedSort) || typeof wantedHidden !== 'boolean') return;
+    if (wantedSort === state.rules.sort && wantedHidden === state.rules.hidden) return;
+    const sortChanged = wantedSort !== state.rules.sort;
+    const hiddenChanged = wantedHidden !== state.rules.hidden;
+    if (hiddenChanged && !wantedHidden) {
+      // 隐藏当前选中项时先按旧 DOM 规则挑相邻可见项 (不打开).
+      const fallback = fallbackSelectionForHide();
+      state.selected = fallback;
+      selectedIndex = -1;
+    }
+    state.rules.sort = wantedSort;
+    state.rules.hidden = wantedHidden;
+    if (sortChanged) persistSort(wantedSort);
+    if (hiddenChanged) persistHidden(wantedHidden);
+    optionsVersion += 1;
+    document.body.dataset.cbSort = state.rules.sort;
+    document.body.dataset.cbHidden = state.rules.hidden ? '1' : '0';
+    syncControlState();
+    replaceCurrentEntry(currentEntryUrlWithRules());
+    if (isBrowseView()) refreshListingForRules();
+    if (state.openedKind === 'directory' && isBrowseView()) {
+      /* 刷新完成后 liveMainReady 会重取目录预览; 此处不并发发请求. */
     }
   }
 
-  // 完整可信页只取 main/面包屑, 不安装 head、token、工具区或预览面板.
-  // 显示规则变化不重建文档正文; 新旧版本的成功/失败采用同一提交守卫.
-  function refreshListingForRules() {
-    cancelListingRefresh();
-    const main = $('main.cb-main');
-    if (!main) return;
-    const version = optionsVersion;
-    const kind = state.kind;
-    const path = state.path;
-    const query = state.q;
-    const sort = state.rules.sort;
-    const hidden = state.rules.hidden ? '1' : '0';
-    const focusInMain = main.contains(document.activeElement);
-    const current = function () {
-      return (
-        version === optionsVersion &&
-        (state.view === 'list' || state.view === 'grid') &&
-        kind === state.kind && path === state.path && query === state.q
-      );
-    };
-    const status = document.createElement('p');
-    status.setAttribute('data-cb-listing-status', '');
-    status.setAttribute('role', 'status');
-    status.textContent = '正在更新条目…';
-    main.before(status);
-    main.hidden = true;
-    main.setAttribute('aria-busy', 'true');
-    const ac = new AbortController();
-    listingAbort = ac;
-    fetch(contextUrl(kind, path, query, location.hash), {
-      headers: { Accept: 'text/html' },
-      signal: ac.signal,
-    })
-      .then(function (res) {
-        if (!current()) return null;
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        if (
-          !(res.headers.get('Content-Type') || '').toLowerCase().startsWith('text/html') ||
-          res.headers.get('X-Frame-Options') !== 'DENY'
-        ) throw new Error('无效的条目响应');
-        return res.text();
-      })
-      .then(function (html) {
-        if (html === null || !current()) return;
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-        const data = doc.body.dataset;
-        const nextMain = doc.querySelector('main.cb-main');
-        if (
-          !nextMain || data.cbSurface !== kind || data.nativePathEncoded !== path ||
-          data.cbSort !== sort || data.cbHidden !== hidden ||
-          (kind === 'search' && data.cbQuery !== query)
-        ) throw new Error('条目响应与当前上下文不一致');
-        main.replaceWith(nextMain);
-        const breadcrumb = $('.cb-breadcrumb');
-        const nextBreadcrumb = doc.querySelector('.cb-breadcrumb');
-        if (breadcrumb && nextBreadcrumb) breadcrumb.replaceWith(nextBreadcrumb);
-        document.body.dataset.cbSort = sort;
-        document.body.dataset.cbHidden = hidden;
-        status.remove();
-        listingAbort = null;
-        applyViewContainers();
-        applyEntrySelection({ silent: true });
-        if (focusInMain) {
-          const selected = findEntryByIdentity(state.selected);
-          nextMain.tabIndex = -1;
-          (selected || nextMain).focus();
-        }
-        replaceCurrentEntry();
-      })
-      .catch(function (err) {
-        if (!current() || (err && err.name === 'AbortError')) return;
-        const error = document.createElement('p');
-        error.setAttribute('role', 'alert');
-        error.textContent = '无法更新条目：' + (err && err.message ? err.message : String(err));
-        main.replaceChildren(error);
-        main.hidden = false;
-        main.removeAttribute('aria-busy');
-        status.remove();
-        listingAbort = null;
-      });
-  }
+  /* ---------- 按需预览面板 ---------- */
 
-  /* ---------- 预览面板 (list/grid) ---------- */
-
-  let disposePanelPaper;
-  let panelTarget = null; // 合法 encodedPath 或 null (fail-closed)
-  let panelSource = false; // 当前面板显示 HTML 源码 (false = 原生页面)
-  let panelCommittedKey = null; // 最近成功安装的内容键 (含上下文与规则)
   const previewGuard = createGenerationGuard();
+  let disposePanelPaper = null;
+  let panelTarget = null;
+  let panelSource = false;
+  let panelPending = null;
+  let panelCommittedKey = null;
+  let panelReturnScroll = null;
+  let previewThumbInstalled = false;
 
   function panel() {
-    return $(PANEL_SELECTOR);
+    return document.getElementById('cb-preview');
   }
 
   function panelContent() {
-    return $('#cb-preview-content');
+    return document.getElementById('cb-preview-content');
   }
 
-  function panelTitle() {
-    return $('#cb-preview-title');
+  function panelToolbar() {
+    const el = panel();
+    return el ? el.querySelector('.cb-preview-toolbar') : null;
   }
 
-  // 内容键: 目录/搜索内容依赖上下文、查询与显示规则; 文档正文与规则无关
-  // (绝不因排序/隐藏重转换已打开文档).
+  function paperToolsSlot() {
+    const el = panel();
+    return el ? el.querySelector('[data-cb-paper-tools]') : null;
+  }
+
   function contentKey(kind, encodedPath, query) {
-    const parts = [kind, encodedPath, query || ''];
-    if (kind === 'directory' || kind === 'search') {
-      parts.push(state.rules.sort);
-      parts.push(state.rules.hidden ? '1' : '0');
-    }
-    return parts.join('|');
+    const sortHidden = state.rules.sort + '|' + (state.rules.hidden ? '1' : '0');
+    return [kind, encodedPath, state.rules.sort, state.rules.hidden ? '1' : '0', query || '', sortHidden].join('|');
   }
 
   function setActionsEnabled(enabled) {
-    $$(PANEL_SELECTOR + ' ' + ACTION_SELECTOR).forEach(function (btn) {
-      if (TARGET_ACTIONS[btn.getAttribute('data-cb-action')]) {
-        btn.disabled = !enabled;
-      }
+    const el = panel();
+    if (!el) return;
+    el.querySelectorAll('[data-cb-action]').forEach(function (btn) {
+      const action = btn.getAttribute('data-cb-action');
+      if (action === 'close' || action === 'source') return;
+      if (enabled) btn.removeAttribute('disabled');
+      else btn.setAttribute('disabled', '');
     });
   }
 
-  // 下载按钮单独禁用: 目录 target 的 download 被服务端忽略 (返回目录页),
-  // 其余 target 相关 action (full/new/native) 对目录仍有效.
   function setDownloadEnabled(enabled) {
-    const btn = $(PANEL_SELECTOR + ' [data-cb-action="download"]');
-    if (btn) btn.disabled = !enabled;
+    const el = panel();
+    if (!el) return;
+    const btn = el.querySelector('[data-cb-action="download"]');
+    if (!btn) return;
+    if (enabled) btn.removeAttribute('disabled');
+    else btn.setAttribute('disabled', '');
+  }
+
+  function updatePanelSourceToggle() {
+    const el = panel();
+    if (!el) return;
+    const btn = el.querySelector('[data-cb-action="source"]');
+    if (!btn) return;
+    const eligible = panelTarget !== null && panelTarget !== '' &&
+      state.opened === panelTarget && state.openedKind === 'reading' && isHtmlFile(panelTarget, 'file');
+    if (!eligible) {
+      btn.hidden = true;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.textContent = '源码';
+      btn.title = '查看源码';
+      return;
+    }
+    btn.hidden = false;
+    btn.setAttribute('aria-pressed', panelSource ? 'true' : 'false');
+    btn.textContent = panelSource ? '页面' : '源码';
+    btn.title = panelSource ? '返回页面预览' : '查看源码';
   }
 
   function clearPanelTarget() {
     panelTarget = null;
     setActionsEnabled(false);
     updatePanelSourceToggle();
+    syncPreviewToggleButton();
   }
 
   function installPanelTarget(encodedPath) {
@@ -1261,53 +1582,55 @@
     panelTarget = encodedPath;
     setActionsEnabled(true);
     updatePanelSourceToggle();
+    syncPreviewToggleButton();
   }
 
-  // 源码切换按钮: 只对 HTML 文件目标显示; 目录名 *.html 由 openedKind 排除.
-  // 按钮默认由服务端 hidden, 无 JS 时永不出现.
-  function updatePanelSourceToggle() {
-    const btn = $(PANEL_SELECTOR + ' [data-cb-action="source"]');
-    if (!btn) return;
-    const visible =
-      panelTarget !== null &&
-      state.openedKind !== 'directory' &&
-      isHtmlFile(panelTarget, 'file');
-    btn.hidden = !visible;
-    if (!visible) return;
-    btn.textContent = panelSource ? '页面' : '源码';
-    btn.title = panelSource ? '查看页面' : '查看源码';
-    btn.setAttribute('aria-pressed', panelSource ? 'true' : 'false');
-  }
-
-  // 切换 HTML 页面/源码: 同一 target、同一 reading surface, 只换 fragment 内容.
-  // 强制重取 (内容键含 source), 不新增历史项; 关闭面板/换文件回到页面.
   function togglePanelSource() {
-    if (panelTarget === null || state.openedKind === 'directory') return;
-    if (!isHtmlFile(panelTarget, 'file')) return;
+    if (panelTarget === null || panelTarget === '') return;
     openPreview(panelTarget, 'file', { force: true, source: !panelSource });
   }
 
-  // 预览标题纯文本 (错误/清空): textContent, 绝不注入 HTML.
   function setPanelTitleText(text) {
-    const el = panelTitle();
-    if (!el) return;
-    const bdi = el.querySelector('bdi');
-    if (bdi) {
-      bdi.textContent = text;
-    } else {
-      el.textContent = text;
+    const title = document.getElementById('cb-preview-title');
+    if (!title) return;
+    title.textContent = text || '';
+  }
+
+  function installPanelTitleMarkup(markup) {
+    const title = document.getElementById('cb-preview-title');
+    if (!title) return;
+    title.replaceChildren();
+    if (markup) {
+      const bdi = document.createElement('bdi');
+      bdi.setAttribute('dir', 'auto');
+      bdi.append(...Array.from(markup.childNodes));
+      title.append(bdi);
     }
   }
 
-  // 预览标题 markup (fragment 携带的逐段 bdi 安全 label): 移动节点而非
-  // 字符串注入; 来源是服务端 maud 生成且经显示 codec 转义的 markup.
-  function installPanelTitleMarkup(titleEl) {
-    const el = panelTitle();
-    if (!el) return;
-    el.replaceChildren();
-    if (titleEl) {
-      el.append(...titleEl.childNodes);
+  function showPanelError(message) {
+    const host = panelContent();
+    if (!host) return;
+    const old = host.querySelector('[data-cb-preview-error]');
+    if (old) old.remove();
+    const paragraph = document.createElement('p');
+    paragraph.setAttribute('data-cb-preview-error', '');
+    paragraph.setAttribute('role', 'alert');
+    paragraph.textContent = message;
+    if (panelPending) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'cb-retry-btn';
+      retry.setAttribute('data-cb-preview-retry', '');
+      retry.textContent = '重试';
+      paragraph.append(' ', retry);
     }
+    host.append(paragraph);
+    if (state.opened && state.openedKind) {
+      installPanelTarget(state.opened);
+      setDownloadEnabled(state.openedKind !== 'directory');
+    }
+    updatePanelSourceToggle();
   }
 
   function openPanel() {
@@ -1315,46 +1638,70 @@
     if (!el) return;
     el.hidden = false;
     document.body.classList.add('cb-panel-open');
+    const toolbar = panelToolbar();
+    if (toolbar) toolbar.classList.remove('cb-actions-open');
+    const more = el.querySelector('[data-cb-preview-more]');
+    if (more) more.setAttribute('aria-expanded', 'false');
+    syncPreviewToggleButton();
   }
 
   function closePanel() {
+    const el = panel();
+    if (!el) return;
     disposePanelPaper?.();
     disposePanelPaper = null;
-    previewGuard.invalidate(); // 迟到的预览响应/错误不得安装状态
-    const el = panel();
-    if (el) el.hidden = true;
+    previewGuard.invalidate();
+    const wasFocusInside = !!(document.activeElement && el.contains(document.activeElement));
+    el.hidden = true;
     document.body.classList.remove('cb-panel-open');
+    const toolbar = panelToolbar();
+    if (toolbar) toolbar.classList.remove('cb-actions-open');
+    const more = el.querySelector('[data-cb-preview-more]');
+    if (more) more.setAttribute('aria-expanded', 'false');
     panelSource = false;
-    clearPanelTarget();
     panelCommittedKey = null;
+    panelPending = null;
+    panelTarget = null;
+    setActionsEnabled(false);
+    updatePanelSourceToggle();
     setPanelTitleText('');
+    const slot = paperToolsSlot();
+    if (slot) slot.replaceChildren();
     const host = panelContent();
     if (host) {
-      host.textContent = '';
+      host.replaceChildren();
       host.removeAttribute('data-cb-content-state');
     }
-    if (state.opened !== null || state.openedKind !== null) {
+    const hadOpened = state.opened !== null || state.openedKind !== null;
+    if (hadOpened) {
       state.opened = null;
       state.openedKind = null;
+      refreshEntryStates();
       replaceCurrentEntry();
     }
+    if (panelReturnScroll !== null) {
+      const sc = $('[data-cb-scroll]');
+      if (sc) sc.scrollTop = panelReturnScroll;
+      panelReturnScroll = null;
+    }
+    if (wasFocusInside) {
+      const target = (state.selected !== null && findEntryByIdentity(state.selected)) ||
+        $('[data-cb-scroll]') || document.body;
+      if (target && typeof target.focus === 'function') {
+        if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+        target.focus({ preventScroll: true });
+      }
+    }
+    syncPreviewToggleButton();
+    refreshFootStatus();
   }
 
-  function showPanelError(message) {
-    const host = panelContent();
-    if (!host) return;
-    const priorError = host.querySelector('[data-cb-preview-error]');
-    if (priorError) priorError.remove();
-    const error = document.createElement('p');
-    error.setAttribute('data-cb-preview-error', '');
-    error.setAttribute('role', 'alert');
-    error.textContent = message;
-    host.append(error);
-    // 导航失败不破坏先前安装的正文与 identity; 没有旧目标时仍禁用 actions.
-    if (state.opened !== null && isValidEncodedPath(state.opened)) {
-      installPanelTarget(state.opened);
-      setDownloadEnabled(state.openedKind !== 'directory');
-    }
+  function ensurePreviewThumb() {
+    if (previewThumbInstalled) return;
+    const content = panelContent();
+    if (!content) return;
+    previewThumbInstalled = true;
+    installScrollThumb(content, 0);
   }
 
   function flashNativeFeedback(text) {
@@ -1362,13 +1709,10 @@
     if (!el) return;
     el.textContent = text;
     clearTimeout(flashNativeFeedback._timer);
-    flashNativeFeedback._timer = setTimeout(function () {
-      el.textContent = '';
-    }, 1600);
+    flashNativeFeedback._timer = setTimeout(function () { el.textContent = ''; }, 1600);
   }
 
-  // fragment wrapper 恒为响应的根元素; 面板/内容区 identity 只从根 wrapper 自身
-  // 的 data 读取, 绝不从后代元素 (迷你列表条目等) 反推.
+  // fragment wrapper 恒为响应的根元素; 面板 identity 只从根 wrapper 自身 data 读取.
   function findFragmentWrapper(host) {
     return host.firstElementChild;
   }
@@ -1379,8 +1723,6 @@
     return null;
   }
 
-  // 非成功内容 (占位/忙/错误 body) 绝不是可跳过重取的成功安装: 标记可能落在
-  // wrapper 自身 (fragment 错误根) 或 wrapper 内的 no_preview 根 (文件包装).
   function wrapperIsPlaceholder(wrapper) {
     if (!wrapper || !wrapper.matches) return false;
     return (
@@ -1389,119 +1731,137 @@
     );
   }
 
-  // 安装 side metadata: 内容状态镜像到宿主 (成功内容移除 placeholder 标记).
   function mirrorContentState(host, wrapper) {
     if (!host) return;
-    if (wrapperIsPlaceholder(wrapper)) {
-      host.setAttribute('data-cb-content-state', 'placeholder');
-    } else {
-      host.removeAttribute('data-cb-content-state');
-    }
+    if (wrapperIsPlaceholder(wrapper)) host.setAttribute('data-cb-content-state', 'placeholder');
+    else host.removeAttribute('data-cb-content-state');
   }
 
-  // 预览: 先清空旧 target/actions 再 fetch; 要求 ok + text/html 才 innerHTML,
-  // 错误用 textContent; target 只从返回 wrapper 的合法 encoded data 安装。
-  // generation 守卫: 新请求/面板关闭使在途请求过期, 旧响应/错误不得安装状态。
   function openPreview(encodedPath, kind, opts) {
-    if (!isValidEncodedPath(encodedPath) || encodedPath === '') return; // fail-closed
+    if (!isValidEncodedPath(encodedPath) || encodedPath === '') return;
     const silent = !!(opts && opts.silent);
     const source = !!(opts && opts.source);
-    // panelSource 只在成功安装后更新: 请求失败时旧内容的页面/源码标签保持真实.
-    // PDF: 面板承载不了原生查看器 — 用户操作时新 tab 打开并返回; 恢复不触发.
-    if (isPdfFile(encodedPath, kind)) {
-      if (!silent) {
-        window.open(browseActionUrl(encodedPath, 'full').href, '_blank', 'noopener');
-      }
+    const force = !!(opts && opts.force);
+    if (isPdfFile(encodedPath, kind === 'dir' || kind === 'directory' ? 'dir' : 'file')) {
+      // PDF 不进入预览层: 列表/网格/搜索打开浏览器原生 PDF (新 tab); silent 恢复不弹窗.
+      if (!silent) window.open(browseActionUrl(encodedPath, 'full').href, '_blank', 'noopener');
       return;
     }
-    // 预览内容键: 目录预览随显示规则失效, 文档正文与规则无关 (绝不重转换).
-    const requestedKind = kind === 'file' ? 'reading' : 'directory';
-    // 源码与页面是同一 reading identity 的两个内容键 (不互相复用缓存).
-    const key =
-      contentKey(requestedKind, encodedPath, null) + (source ? '|source' : '');
+    const requestedKind = (kind === 'file' || kind === 'reading') ? 'reading' : 'directory';
+    const urlKind = requestedKind === 'reading' ? 'file' : 'dir';
+    const key = contentKey(requestedKind, encodedPath, null) + (source ? '|source' : '');
     const sort = state.rules.sort;
     const hidden = state.rules.hidden ? '1' : '0';
-    const gen = previewGuard.begin(); // 新请求作废所有在途请求
+    const elBefore = panel();
+    if (!elBefore || elBefore.hidden) {
+      const sc = $('[data-cb-scroll]');
+      panelReturnScroll = sc ? sc.scrollTop : null;
+    }
+    const gen = previewGuard.begin();
+    const hostBefore = panelContent();
+    if (hostBefore) {
+      const priorError = hostBefore.querySelector('[data-cb-preview-error]');
+      if (priorError) priorError.remove();
+    }
     clearPanelTarget();
     openPanel();
-    const priorError = panelContent() && panelContent().querySelector('[data-cb-preview-error]');
-    if (priorError) priorError.remove();
-    if (panelCommittedKey === key && !(opts && opts.force)) {
-      // 内容未变 (同 identity 同规则): 不重取, 仅恢复 target/打开条目.
+    ensurePreviewThumb();
+    panelPending = { encodedPath: encodedPath, kind: urlKind, source: source };
+    if (panelCommittedKey === key && !force) {
       installPanelTarget(encodedPath);
+      mirrorContentState(panelContent(), panelContent() ? panelContent().firstElementChild : null);
       state.opened = encodedPath;
       state.openedKind = requestedKind;
       panelSource = source;
       updatePanelSourceToggle();
+      refreshEntryStates();
       replaceCurrentEntry();
+      refreshFootStatus();
       return;
     }
     const url = browseActionUrl(encodedPath, 'fragment');
     if (source) url.searchParams.set('source', '1');
     fetch(url, { headers: { Accept: 'text/html' } })
       .then(function (res) {
-        if (!previewGuard.isCurrent(gen)) return null; // 过期响应: 丢弃
+        if (!previewGuard.isCurrent(gen)) return null;
         return readFragmentResponse(res);
       })
       .then(function (html) {
-        if (html === null || !previewGuard.isCurrent(gen)) return; // 过期响应: 丢弃
+        if (html === null || !previewGuard.isCurrent(gen)) return;
         const host = panelContent();
         if (!host) return;
-        const parsed = document.createElement('div');
-        parsed.innerHTML = html;
-        const wrapper = findFragmentWrapper(parsed);
-        if (!wrapper) throw new Error('无效的预览响应');
-        const identity =
-          typeof wrapper.dataset.nativePathEncoded === 'string' &&
-          isValidEncodedPath(wrapper.dataset.nativePathEncoded) &&
-          wrapper.dataset.nativePathEncoded !== ''
-            ? wrapper.dataset.nativePathEncoded
-            : null;
-        const surface = wrapperSurface(wrapper);
-        if (
-          identity !== encodedPath || surface !== requestedKind ||
-          (surface === 'directory' &&
-            (wrapper.dataset.cbSort !== sort || wrapper.dataset.cbHidden !== hidden))
-        ) throw new Error('预览响应与请求上下文不一致');
-        disposePanelPaper?.();
-        disposePanelPaper = null;
-        host.replaceChildren(wrapper);
-        installPanelTarget(identity);
-        mirrorContentState(host, wrapper);
-        // 打开条目 identity: 只接受与服务端 wrapper 一致的合法目标.
-        state.opened = identity;
-        state.openedKind = surface === 'directory' ? 'directory' : surface === 'reading' ? 'reading' : null;
-        panelSource = source;
-        updatePanelSourceToggle();
-        replaceCurrentEntry();
-        if (panelTarget !== null) {
-          setDownloadEnabled(surface !== 'directory');
-        }
-        installPanelTitleMarkup(wrapper.querySelector('.cb-frag-title'));
-        if (surface === 'reading') disposePanelPaper = enhancePaper(host, identity, host);
-        renderMermaidIn(host); // 预览面板 fragment 内的 mermaid 容器
-        renderJsonIn(host);
-        // 只有一致且非占位内容才记为可跳过重取的成功安装.
-        if (!wrapperIsPlaceholder(wrapper)) {
-          panelCommittedKey = key;
-        } else {
-          panelCommittedKey = null;
+        let wrapper;
+        try {
+          const parsed = document.createElement('div');
+          parsed.innerHTML = html;
+          wrapper = findFragmentWrapper(parsed);
+          if (!wrapper) throw new Error('无效的预览响应');
+          const identity = typeof wrapper.dataset.nativePathEncoded === 'string' &&
+            isValidEncodedPath(wrapper.dataset.nativePathEncoded) && wrapper.dataset.nativePathEncoded !== ''
+            ? wrapper.dataset.nativePathEncoded : null;
+          const surface = wrapperSurface(wrapper);
+          if (identity !== encodedPath || surface !== requestedKind ||
+              (surface === 'directory' && (wrapper.dataset.cbSort !== sort || wrapper.dataset.cbHidden !== hidden))) {
+            throw new Error('预览响应与请求上下文不一致');
+          }
+          disposePanelPaper?.();
+          disposePanelPaper = null;
+          const slot = paperToolsSlot();
+          if (slot) slot.replaceChildren();
+          host.replaceChildren(wrapper);
+          installPanelTarget(identity);
+          mirrorContentState(host, wrapper);
+          state.opened = identity;
+          state.openedKind = surface === 'directory' ? 'directory' : surface === 'reading' ? 'reading' : null;
+          panelSource = source;
+          updatePanelSourceToggle();
+          refreshEntryStates();
+          replaceCurrentEntry();
+          refreshFootStatus();
+          if (panelTarget !== null) setDownloadEnabled(surface !== 'directory');
+          installPanelTitleMarkup(wrapper.querySelector('.cb-frag-title'));
+          if (surface === 'reading') {
+            const tools = paperToolsSlot();
+            const initialScroll = opts && typeof opts.scroll === 'number' && Number.isFinite(opts.scroll)
+              ? opts.scroll : undefined;
+            disposePanelPaper = enhancePaper(host, identity, host, initialScroll, undefined, tools);
+          }
+          renderMermaidIn(host);
+          renderJsonIn(host);
+          panelCommittedKey = wrapperIsPlaceholder(wrapper) ? null : key;
+          panelPending = null;
+        } catch (err) {
+          clearPanelTarget();
+          showPanelError('无法预览：' + (err && err.message ? err.message : String(err)));
         }
       })
       .catch(function (err) {
-        if (!previewGuard.isCurrent(gen)) return; // 过期错误: 丢弃
+        if (!previewGuard.isCurrent(gen)) return;
         clearPanelTarget();
         showPanelError('无法预览：' + (err && err.message ? err.message : String(err)));
       });
   }
 
-  // native-open: 单次 decode + URLSearchParams form; 204 给短暂反馈。
+  function restoreOpenedPanel(initialScroll) {
+    const opened = state.opened;
+    if (opened === null || opened === '' || !isValidEncodedPath(opened)) return;
+    const entry = findEntryByIdentity(opened);
+    const domKind = entry ? entryKindOf(entry) : null;
+    const kind = domKind !== null ? domKind : (state.openedKind === 'directory' ? 'dir' : 'file');
+    if (isPdfFile(opened, kind)) return;
+    openPreview(opened, kind, {
+      silent: true,
+      scroll: typeof initialScroll === 'number' && Number.isFinite(initialScroll) ? initialScroll : undefined,
+    });
+  }
+
+  // native-open: 单次 decode + URLSearchParams form; 204 给短暂反馈.
   function openNative(encodedPath) {
     if (nativeToken === null) return;
     if (!isValidEncodedPath(encodedPath)) return;
     const params = nativeOpenParams(encodedPath, nativeToken);
     if (params === null) {
-      clearPanelTarget(); // decode 失败: 清状态, 不发送请求
+      clearPanelTarget();
       return;
     }
     fetch('/__/native-open', {
@@ -1510,83 +1870,13 @@
       body: params.toString(),
     })
       .then(function (res) {
-        if (res.status === 204) {
-          flashNativeFeedback('已用本机应用打开');
-        } else {
-          flashNativeFeedback('打开失败（HTTP ' + res.status + '）');
-        }
+        if (res.status === 204) flashNativeFeedback('已用本机应用打开');
+        else flashNativeFeedback('打开失败（HTTP ' + res.status + '）');
       })
-      .catch(function () {
-        flashNativeFeedback('打开失败');
-      });
+      .catch(function () { flashNativeFeedback('打开失败'); });
   }
 
-  function handleAction(event, btn) {
-    const action = btn.getAttribute('data-cb-action');
-    if (action === 'native' && !isBrowseView()) return;
-    if (action === 'close') {
-      event.preventDefault();
-      closePanel();
-      return;
-    }
-    const entry = btn.closest(ENTRY_SELECTOR);
-    const target = entry
-      ? encodedPathOf(entry)
-      : btn.closest(PANEL_SELECTOR)
-        ? panelTarget
-        : null;
-    if (target === null) return; // 非 actionable: no-op
-    event.preventDefault();
-    if (action === 'preview') {
-      openPreview(target, entry ? entryKindOf(entry) : null);
-    } else if (action === 'full') {
-      location.href = browseActionUrl(target, 'full').href;
-    } else if (action === 'new') {
-      window.open(browseActionUrl(target, 'full').href, '_blank', 'noopener');
-    } else if (action === 'source') {
-      togglePanelSource();
-    } else if (action === 'download') {
-      location.href = browseActionUrl(target, 'download').href;
-    } else if (action === 'native') {
-      openNative(target);
-    }
-  }
 
-  function togglePreview() {
-    const target = selectedTarget();
-    if (target === null) return;
-    const el = panel();
-    if (el && !el.hidden && panelTarget === target) {
-      closePanel();
-      return;
-    }
-    openPreview(target, selectedEntryKind());
-  }
-
-  // 书桌复用目录 JSON 接口。
-  function treeUrl(path) {
-    const base = path === '' ? '/__/tree' : '/__/tree/' + path;
-    return (
-      base + '?sort=' + state.rules.sort + '&hidden=' + (state.rules.hidden ? '1' : '0')
-    );
-  }
-
-  function treePathFromHref(href) {
-    // '/a%20b/c.md' -> 'a%20b/c.md'; 必须过合法 encodedPath 校验 (fail-closed)
-    if (typeof href !== 'string' || href[0] !== '/') return null;
-    const rel = href.slice(1);
-    return isValidEncodedPath(rel) ? rel : null;
-  }
-
-  // 书桌不持有本机打开能力，切回列表或网格时由完整页重新取得。
-  function clearNativeCapability() {
-    nativeToken = null;
-    const tokenMeta = document.querySelector('meta[name="cb-native-open-token"]');
-    if (tokenMeta) tokenMeta.remove();
-    $$('[data-cb-action="native"]').forEach(function (el) {
-      el.remove();
-    });
-  }
 
   /* ---------- TOC scroll-spy ---------- */
 
@@ -2032,147 +2322,411 @@
     });
   }
 
-  /* ---------- 键盘 ---------- */
 
-  function isEditableTarget(el) {
-    if (!el) return false;
-    const tag = el.tagName;
-    return (
-      tag === 'INPUT' ||
-      tag === 'TEXTAREA' ||
-      tag === 'SELECT' ||
-      el.isContentEditable
-    );
+  /* ---------- 动作分发、菜单、键盘与生命周期 ---------- */
+
+  const PANEL_SELECTOR = '#cb-preview';
+
+  function handleAction(event, btn) {
+    const action = btn.getAttribute('data-cb-action');
+    if (action === 'native' && !isBrowseView()) return;
+    if (action === 'close') {
+      event.preventDefault();
+      closePanel();
+      return;
+    }
+    if (action === 'source') {
+      event.preventDefault();
+      if (panelTarget !== null) togglePanelSource();
+      return;
+    }
+    const entry = btn.closest(ENTRY_SELECTOR);
+    const target = entry
+      ? encodedPathOf(entry)
+      : btn.closest(PANEL_SELECTOR)
+        ? panelTarget
+        : null;
+    if (target === null) return; // 非 actionable: no-op
+    event.preventDefault();
+    if (action === 'preview') {
+      if (entry && !entry.classList.contains('desk-row')) selectEntry(entry);
+      openPreview(target, entry ? entryKindOf(entry) : 'file');
+    } else if (action === 'full') {
+      location.href = browseActionUrl(target, 'full').href;
+    } else if (action === 'new') {
+      window.open(browseActionUrl(target, 'full').href, '_blank', 'noopener');
+    } else if (action === 'download') {
+      location.href = browseActionUrl(target, 'download').href;
+    } else if (action === 'native') {
+      openNative(target);
+    } else if (action === 'desk') {
+      const parent = parentEncodedPath(target);
+      if (parent === null) return;
+      persistView('desk');
+      const sameLocation = state.kind === 'directory' && state.path === parent;
+      handoff({
+        kind: 'directory', path: parent, locate: target,
+        opened: target, openedKind: 'reading',
+        sameLocation, hash: sameLocation ? location.hash : '', scroll: null,
+      }, 'desk');
+    } else if (action === 'locate') {
+      if (state.kind === 'search') {
+        const parent = parentEncodedPath(target);
+        if (parent === null) return;
+        handoff({
+          kind: 'directory', path: parent, locate: target,
+          opened: null, openedKind: null, sameLocation: false, hash: '',
+        }, state.view === 'grid' ? 'grid' : 'list');
+      } else {
+        let entryEl = findEntryByIdentity(target);
+        if (entryEl && entryEl.hidden) {
+          clearFilter();
+          entryEl = findEntryByIdentity(target);
+        }
+        if (entryEl) selectEntry(entryEl);
+      }
+    }
+    const details = btn.closest('details');
+    if (details) details.open = false;
+  }
+
+  function togglePreview() {
+    const target = selectedTarget();
+    if (target === null) return;
+    const el = panel();
+    if (el && !el.hidden && panelTarget === target) {
+      closePanel();
+      return;
+    }
+    openPreview(target, selectedEntryKind());
+  }
+
+  // 书桌复用目录 JSON 接口.
+  function treeUrl(path) {
+    const base = path === '' ? '/__/tree' : '/__/tree/' + path;
+    return base + '?sort=' + state.rules.sort + '&hidden=' + (state.rules.hidden ? '1' : '0');
+  }
+
+  function treePathFromHref(href) {
+    if (typeof href !== 'string' || href[0] !== '/') return null;
+    const rel = href.slice(1);
+    return isValidEncodedPath(rel) ? rel : null;
+  }
+
+  // 书桌不持有本机打开能力，切回列表或网格时由完整页重新取得.
+  function clearNativeCapability() {
+    nativeToken = null;
+    const tokenMeta = document.querySelector('meta[name="cb-native-open-token"]');
+    if (tokenMeta) tokenMeta.remove();
+    $$('[data-cb-action="native"]').forEach(function (el) { el.remove(); });
+  }
+
+  function showToast(text) {
+    let toast = document.getElementById('cb-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'cb-toast';
+      toast.className = 'cb-toast';
+      toast.setAttribute('role', 'status');
+      document.body.append(toast);
+    }
+    toast.textContent = text;
+    toast.hidden = false;
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(function () { toast.hidden = true; }, 2200);
+  }
+
+  function closeHelp() {
+    const panelEl = $('.cb-help-panel');
+    if (panelEl) panelEl.remove();
+  }
+
+  function toggleHelp() {
+    if ($('.cb-help-panel')) {
+      closeHelp();
+      return;
+    }
+    const box = document.createElement('div');
+    box.className = 'cb-menu-panel cb-help-panel';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-label', '快捷键与说明');
+    const title = document.createElement('h4');
+    title.textContent = '快捷键与说明';
+    const list = document.createElement('div');
+    list.className = 'cb-help-list';
+    [
+      ['J / K', '移动选择（不切换右侧文章）'],
+      ['Enter', '打开选中条目'],
+      ['P', '预览 / 收起选中条目'],
+      ['V', '列表与网格切换'],
+      ['/', '筛选当前范围或搜索'],
+      ['Backspace', '返回上级目录'],
+      ['Esc', '逐层关闭菜单、筛选与预览'],
+    ].forEach(function (pair) {
+      const row = document.createElement('div');
+      const key = document.createElement('kbd');
+      key.textContent = pair[0];
+      const text = document.createElement('span');
+      text.textContent = pair[1];
+      row.append(key, text);
+      list.append(row);
+    });
+    const note = document.createElement('p');
+    note.textContent = '预览在右侧按需打开；PDF 在新标签打开；本机打开只在本页有效。';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'cb-btn';
+    close.setAttribute('data-cb-help-close', '');
+    close.textContent = '关闭';
+    box.append(title, list, note, close);
+    document.body.append(box);
+  }
+
+  function wireDetails(root) {
+    $$('details.cb-item-menu, details.cb-more, details.cb-sort, details.cb-finder', root || document)
+      .forEach(function (d) {
+        if (d.dataset.cbDetailsWired === '1') return;
+        d.dataset.cbDetailsWired = '1';
+        d.addEventListener('toggle', function () { onDetailsToggle(d); });
+      });
+  }
+
+  function closeOtherDetails(current) {
+    $$('details[open]').forEach(function (d) {
+      if (d !== current && d.matches('.cb-more, .cb-sort, .cb-finder, .cb-item-menu')) {
+        d.open = false;
+      }
+    });
+  }
+
+  function onDetailsToggle(d) {
+    if (!d.open) {
+      const panelEl = d.querySelector('.cb-item-menu-panel');
+      if (panelEl) {
+        panelEl.style.position = '';
+        panelEl.style.left = '';
+        panelEl.style.top = '';
+        panelEl.style.right = '';
+      }
+      return;
+    }
+    closeOtherDetails(d);
+    if (d.matches('.cb-item-menu')) {
+      const panelEl = d.querySelector('.cb-menu-panel');
+      if (panelEl && window.innerWidth > 760) {
+        panelEl.style.position = 'fixed';
+        panelEl.style.right = 'auto';
+        panelEl.style.left = '0px';
+        panelEl.style.top = '0px';
+        const summary = d.querySelector('summary');
+        const rect = summary.getBoundingClientRect();
+        const w = panelEl.offsetWidth || 234;
+        const h = panelEl.offsetHeight || 0;
+        let left = Math.min(window.innerWidth - w - 8, Math.max(8, rect.right - w));
+        let top = rect.bottom + 6;
+        if (h && top + h > window.innerHeight - 8) top = Math.max(8, rect.top - h - 6);
+        panelEl.style.left = left + 'px';
+        panelEl.style.top = top + 'px';
+      }
+    } else if (d.matches('.cb-finder')) {
+      const input = d.querySelector('input[type=search]');
+      if (input && window.innerWidth > 760) input.focus();
+    }
+  }
+
+  function installPageScrollThumb() {
+    const scroller = $('[data-cb-scroll]');
+    if (!scroller) return;
+    installScrollThumb(scroller, 0);
   }
 
   function topbarSearchInput() {
-    return $('#cb-search-q');
+    return document.getElementById('cb-search-q');
   }
 
-  function onKeydown(event) {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    // v 键: 浏览视图内循环 list↔grid; 输入框/可编辑区/修饰键不触发.
-    if (event.key === 'v' && !isEditableTarget(event.target) && isBrowseView()) {
-      event.preventDefault();
-      switchToView(nextBrowseView(state.view), { user: true });
-      return;
-    }
-    // 面板打开时关闭; handled 时在返回前恰好一次 preventDefault, 未处理不取消;
-    // 其余快捷键在可编辑元素内仍被忽略。
-    if (event.key === 'Escape') {
-      const input = topbarSearchInput();
-      const action = escapeAction(
-        document.activeElement === input,
-        panel() ? !panel().hidden : false
-      );
-      if (action === null) return; // 未处理: 不取消默认行为
-      event.preventDefault(); // handled: 恰好一次, 先于任何动作
-      if (action === 'blur-search') {
-        input.blur();
-      } else if (action === 'close-panel') {
-        closePanel();
+  function isEditableTarget(target) {
+    if (!target || !target.closest) return false;
+    return !!target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]');
+  }
+
+  function focusSearchShortcut() {
+    if (isReadingSurface() && focusReadingSearch()) return true;
+    if (state.kind === 'directory' || state.kind === 'search') {
+      const filter = document.getElementById('cb-filter-input');
+      if (filter && filter.getClientRects().length) {
+        filter.focus();
+        return true;
       }
-      return;
-    }
-    if (isEditableTarget(event.target)) return;
-    // Enter 在聚焦的链接/按钮/summary 上必须走原生激活 (文件名、排序与工具栏的
-    // 键盘可达性契约), 全局 Enter 只服务于无交互焦点时的选中行打开.
-    if (event.key === 'Enter' && event.target.closest('a, button, summary')) return;
-    switch (event.key) {
-      case 'j':
-      case 'ArrowDown':
-        moveSelection(1);
-        event.preventDefault();
-        break;
-      case 'k':
-      case 'ArrowUp':
-        moveSelection(-1);
-        event.preventDefault();
-        break;
-      case 'Enter': {
-        const target = selectedTarget();
-        if (target !== null) location.href = browseActionUrl(target, 'full').href;
-        event.preventDefault();
-        break;
+      const tools = document.getElementById('cb-tools-q');
+      if (tools && tools.getClientRects().length) {
+        tools.focus();
+        return true;
       }
-      case 'o': {
-        const target = selectedTarget();
-        if (target !== null) {
-          window.open(browseActionUrl(target, 'full').href, '_blank', 'noopener');
+      const finder = $('details.cb-finder');
+      if (finder) {
+        finder.open = true;
+        const input = topbarSearchInput();
+        if (input) {
+          input.focus();
+          return true;
         }
-        event.preventDefault();
-        break;
       }
-      case 'p':
-        togglePreview();
-        event.preventDefault();
-        break;
-      case 'Backspace': {
-        const parent = $('[data-cb-parent]');
-        if (parent) location.href = parent.getAttribute('href');
-        event.preventDefault();
-        break;
-      }
-      case '/': {
-        if (!focusSearchInput()) return; // 无可用搜索入口: 不取消默认行为
-        event.preventDefault();
-        break;
-      }
-      default:
-        break;
     }
+    return false;
   }
-
-  /* ---------- 指针/文档事件 ---------- */
 
   function onDocumentClick(event) {
+    if (event.defaultPrevented) return;
     const target = event.target;
-    // 独立阅读导航: 书桌 / 复制链接 / 所在目录. 动作按钮在客户端启用前保持
-    // 服务端 hidden (未启用即 no-op); 所在目录是真实链接, 只拦截主键无修饰点击.
-    const deskAction = target.closest('[data-cb-reading-desk]');
-    if (deskAction) {
-      event.preventDefault();
-      if (!deskAction.hidden) readingDirectory(true);
-      return;
+    if (!target || !target.closest) return;
+    // 关闭其他已展开菜单 / 点击外部关闭.
+    const summary = target.closest('summary');
+    if (summary) {
+      const owner = summary.parentElement;
+      $$('details[open]').forEach(function (d) {
+        if (d !== owner && d.matches('.cb-more, .cb-sort, .cb-finder, .cb-item-menu')) d.open = false;
+      });
+    } else {
+      $$('details[open]').forEach(function (d) {
+        if (d.matches('.cb-more, .cb-sort, .cb-finder, .cb-item-menu') && !d.contains(target)) d.open = false;
+      });
     }
-    const copyAction = target.closest('[data-cb-reading-copy]');
-    if (copyAction) {
+    const helpPanel = $('.cb-help-panel');
+    if (helpPanel) {
+      if (target.closest('[data-cb-help-close]')) {
+        closeHelp();
+        return;
+      }
+      if (!helpPanel.contains(target) && !target.closest('[data-cb-help]')) {
+        closeHelp();
+      }
+    }
+    const openSheet = $('.cb-preview-toolbar.cb-actions-open');
+    if (openSheet && !target.closest('.cb-preview-toolbar')) {
+      openSheet.classList.remove('cb-actions-open');
+      const more = openSheet.querySelector('[data-cb-preview-more]');
+      if (more) more.setAttribute('aria-expanded', 'false');
+    }
+    if (target.closest('[data-cb-preview-more]')) {
       event.preventDefault();
-      if (!copyAction.hidden) {
-        // 反馈区 (状态/手动选择字段) 在导航栏内, 不能藏在窄屏"更多"弹层之下.
-        const panel = copyAction.closest('details');
-        if (panel) panel.open = false;
-        copyReadingLink();
+      const toolbar = panelToolbar();
+      if (toolbar) {
+        const open = toolbar.classList.toggle('cb-actions-open');
+        const btn = target.closest('[data-cb-preview-more]');
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
       }
       return;
     }
-    const parentAction = target.closest('[data-cb-reading-parent]');
-    if (parentAction) {
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey
-      ) {
-        return; // 修饰点击/中键: 保留原生链接语义 (新 tab/新窗口)
-      }
+    if (target.closest('[data-cb-preview-back]')) {
       event.preventDefault();
-      readingDirectory(false);
+      closePanel();
       return;
     }
-    // 顶部工具区: 视图组 / 隐藏开关 / 排序 (同一状态流程, 无第二份偏好)
+    if (target.closest('[data-cb-preview-retry]')) {
+      event.preventDefault();
+      if (panelPending) {
+        const pending = panelPending;
+        openPreview(pending.encodedPath, pending.kind, { force: true, source: pending.source });
+      }
+      return;
+    }
+    if (target.closest('[data-cb-listing-retry]')) {
+      event.preventDefault();
+      refreshListingForRules();
+      return;
+    }
+    if (target.closest('[data-cb-clear-filter]')) {
+      event.preventDefault();
+      clearFilter();
+      return;
+    }
+    if (target.closest('[data-cb-help]')) {
+      event.preventDefault();
+      toggleHelp();
+      return;
+    }
     const viewBtn = target.closest('[data-cb-view]');
     if (viewBtn) {
       event.preventDefault();
-      switchToView(viewBtn.getAttribute('data-cb-view'), { user: true });
+      const next = viewBtn.getAttribute('data-cb-view');
+      if (next === state.view) return;
+      if (next === 'desk') {
+        if (state.kind !== 'directory') return;
+        persistView('desk');
+        const readingOpened = state.opened && state.openedKind === 'reading' ? state.opened : null;
+        const content = panelContent();
+        const scroll = readingOpened && content && content.getClientRects().length ? content.scrollTop : null;
+        handoff({
+          kind: 'directory', path: state.path, locate: state.selected,
+          opened: readingOpened, openedKind: readingOpened ? 'reading' : null,
+          sameLocation: true, hash: location.hash, scroll,
+        }, 'desk');
+        return;
+      }
+      if (next === 'list' || next === 'grid') {
+        persistView(next);
+        switchToView(next, { user: false });
+      }
+      return;
+    }
+    const deskLink = target.closest('.cb-desk-link');
+    if (deskLink) {
+      event.preventDefault();
+      persistView('desk');
+      handoff({
+        kind: 'directory', path: '', locate: null,
+        opened: null, openedKind: null, sameLocation: false, hash: '',
+      }, 'desk');
+      return;
+    }
+    const previewToggle = target.closest('[data-cb-preview-toggle]');
+    if (previewToggle) {
+      event.preventDefault();
+      const el = panel();
+      if (el && !el.hidden) {
+        closePanel();
+      } else if (selectedTarget() !== null) {
+        togglePreview();
+      } else {
+        showToast('先选择文件或文件夹');
+      }
+      return;
+    }
+    const actionBtn = target.closest('[data-cb-action]');
+    if (actionBtn) {
+      handleAction(event, actionBtn);
       return;
     }
     const hiddenBtn = target.closest('[data-cb-hidden-toggle]');
     if (hiddenBtn) {
       event.preventDefault();
+      const d = hiddenBtn.closest('details');
+      if (d) d.open = false;
       if (isBrowseView()) applyRulesChange({ hidden: !state.rules.hidden });
+      return;
+    }
+    const compactBtn = target.closest('[data-cb-compact-toggle]');
+    if (compactBtn) {
+      event.preventDefault();
+      density = density === 'compact' ? 'standard' : 'compact';
+      persistDensity(density);
+      syncControlState();
+      const d = compactBtn.closest('details');
+      if (d) d.open = false;
+      return;
+    }
+    const extraBtn = target.closest('[data-cb-extra-cols-toggle]');
+    if (extraBtn) {
+      event.preventDefault();
+      extraCols = !extraCols;
+      persistExtraCols(extraCols);
+      syncControlState();
+      const main = $('main.cb-main');
+      if (extraCols && main && main.clientWidth <= 1170) {
+        showToast('文件区宽于 1170 px 时显示两列时间');
+      }
+      const d = extraBtn.closest('details');
+      if (d) d.open = false;
       return;
     }
     const sortLink = target.closest('a[data-cb-sort]');
@@ -2180,72 +2734,231 @@
       event.preventDefault();
       const value = sortLink.getAttribute('data-cb-sort');
       if (isValidSort(value) && isBrowseView()) applyRulesChange({ sort: value });
-      const details = sortLink.closest('details');
-      if (details) details.open = false;
+      const d = sortLink.closest('details');
+      if (d) d.open = false;
       return;
     }
-    const actionBtn = target.closest(ACTION_SELECTOR);
-    if (actionBtn) {
-      handleAction(event, actionBtn);
-      return;
-    }
-    // 预览面板内的目录迷你列表。
-    const miniLink = target.closest('.cb-dir-mini a[data-native-path-encoded]');
-    if (miniLink) {
-      if (event.detail > 1) return;
+    const refresh = target.closest('.cb-refresh');
+    if (refresh && isBrowseView()) {
       event.preventDefault();
-      const path = encodedPathOf(miniLink);
-      if (path === null || path === '') return;
-      const li = miniLink.closest('li');
-      const kind = li ? li.dataset.kind : null;
-      if (kind === 'file' && isPdfFile(path, 'file')) {
+      refreshListingForRules();
+      return;
+    }
+    const jump = target.closest('[data-cb-jump]');
+    if (jump) {
+      event.preventDefault();
+      jumpTo(jump.getAttribute('data-cb-jump'));
+      return;
+    }
+    const mini = target.closest('.cb-dir-mini a[data-native-path-encoded]');
+    if (mini) {
+      if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const path = encodedPathOf(mini);
+      if (path === null) return;
+      const li = mini.closest('li');
+      const kind = li && li.getAttribute('data-kind') === 'dir' ? 'dir' : 'file';
+      event.preventDefault();
+      if (isPdfFile(path, kind === 'dir' ? 'dir' : 'file')) {
         window.open(browseActionUrl(path, 'full').href, '_blank', 'noopener');
         return;
       }
-      if (panelContent() && panelContent().contains(miniLink)) {
+      if (panelContent() && panelContent().contains(mini)) {
         openPreview(path, kind);
-        return;
+      } else {
+        location.href = browseActionUrl(path, 'full').href;
       }
-      location.href = browseActionUrl(path, 'full').href;
       return;
     }
-    // 非链接点击: 选中行 (文件名 anchor 保持原生行为)
+    const readingDesk = target.closest('[data-cb-reading-desk]');
+    if (readingDesk) {
+      event.preventDefault();
+      if (!readingDesk.hidden) readingDirectory(true);
+      return;
+    }
+    const readingParent = target.closest('[data-cb-reading-parent]');
+    if (readingParent) {
+      if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      readingDirectory(false);
+      return;
+    }
+    const readingCopy = target.closest('[data-cb-reading-copy]');
+    if (readingCopy) {
+      event.preventDefault();
+      if (!readingCopy.hidden) {
+        const panelEl = readingCopy.closest('details');
+        if (panelEl) panelEl.open = false;
+        copyReadingLink();
+      }
+      return;
+    }
     const entry = target.closest(ENTRY_SELECTOR);
-    if (entry && !target.closest('a')) {
+    if (entry && !target.closest('a, button, summary, details, input, label, kbd')) {
       selectEntry(entry);
     }
   }
 
   function onDocumentDblclick(event) {
-    // 双击落在任何 action/button/control/link 上绝不触发行 Full 导航.
-    if (
-      event.target.closest('a, button, input, select, textarea, [data-cb-action]')
-    ) {
+    if (event.defaultPrevented) return;
+    const target = event.target;
+    if (!target || !target.closest) return;
+    if (target.closest('a, button, summary, details, input, select, textarea, label')) return;
+    const entry = target.closest(ENTRY_SELECTOR);
+    if (!entry) return;
+    const path = encodedPathOf(entry);
+    if (path === null) return;
+    location.href = browseActionUrl(path, 'full').href;
+  }
+
+  function onDocumentInput(event) {
+    const target = event.target;
+    if (target && target.matches && target.matches('[data-cb-filter]')) {
+      filterText = target.value;
+      applyFilter();
+    }
+  }
+
+  function onDocumentSubmit(event) {
+    const form = event.target;
+    if (form && form.matches && form.matches('form.cb-search')) {
+      const sortField = form.querySelector('input[name="sort"]');
+      const hiddenField = form.querySelector('input[name="hidden"]');
+      if (sortField) sortField.value = state.rules.sort;
+      if (hiddenField) hiddenField.value = state.rules.hidden ? '1' : '0';
+      $$('details[open]').forEach(function (d) { d.open = false; });
+    }
+  }
+
+  function onKeydown(event) {
+    if (event.defaultPrevented) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    const key = event.key;
+    const target = event.target;
+    if (key === 'Escape') {
+      if ($('.cb-help-panel')) {
+        closeHelp();
+        event.preventDefault();
+        return;
+      }
+      const openSheet = $('.cb-preview-toolbar.cb-actions-open');
+      if (openSheet) {
+        openSheet.classList.remove('cb-actions-open');
+        const more = openSheet.querySelector('[data-cb-preview-more]');
+        if (more) {
+          more.setAttribute('aria-expanded', 'false');
+          more.focus();
+        }
+        event.preventDefault();
+        return;
+      }
+      const openDetails = $$('details[open]').filter(function (d) {
+        return d.matches('.cb-more, .cb-sort, .cb-finder, .cb-item-menu');
+      });
+      if (openDetails.length) {
+        const d = openDetails[openDetails.length - 1];
+        const summary = d.querySelector('summary');
+        const inside = d.contains(document.activeElement);
+        d.open = false;
+        if (inside && summary) summary.focus();
+        event.preventDefault();
+        return;
+      }
+      if (isEditableTarget(target)) {
+        if (target.matches && target.matches('[data-cb-filter]') && target.value) {
+          target.value = '';
+          filterText = '';
+          applyFilter();
+        } else {
+          target.blur();
+          const finder = target.closest ? target.closest('details.cb-finder') : null;
+          if (finder) {
+            finder.open = false;
+            const summary = finder.querySelector('summary');
+            if (summary) summary.focus();
+          }
+        }
+        event.preventDefault();
+        return;
+      }
+      const el = panel();
+      if (el && !el.hidden) {
+        closePanel();
+        event.preventDefault();
+        return;
+      }
+      if (state.kind === 'directory' && filterText) {
+        clearFilter();
+        event.preventDefault();
+        return;
+      }
       return;
     }
-    const entry = event.target.closest(ENTRY_SELECTOR);
-    if (entry) {
-      const target = encodedPathOf(entry);
-      if (target !== null && target !== '') location.href = browseActionUrl(target, 'full').href;
+    if (isEditableTarget(target)) return;
+    if (target && target.closest &&
+        target.closest('details[open].cb-more, details[open].cb-sort, details[open].cb-finder, details[open].cb-item-menu')) {
+      return;
+    }
+    if (key === 'v' && isBrowseView()) {
+      event.preventDefault();
+      persistView(nextBrowseView(state.view));
+      switchToView(nextBrowseView(state.view), { user: false });
+      return;
+    }
+    if (key === 'Enter' && target && target.closest && target.closest('a, button, summary')) return;
+    if (key === 'j' || key === 'ArrowDown') {
+      if (moveSelection(1)) event.preventDefault();
+      return;
+    }
+    if (key === 'k' || key === 'ArrowUp') {
+      if (moveSelection(-1)) event.preventDefault();
+      return;
+    }
+    if (key === 'p') {
+      event.preventDefault();
+      togglePreview();
+      return;
+    }
+    if (key === 'o') {
+      const path = selectedTarget();
+      if (path !== null) {
+        event.preventDefault();
+        window.open(browseActionUrl(path, 'full').href, '_blank', 'noopener');
+      }
+      return;
+    }
+    if (key === 'Enter') {
+      const path = selectedTarget();
+      if (path !== null) {
+        event.preventDefault();
+        location.href = browseActionUrl(path, 'full').href;
+      }
+      return;
+    }
+    if (key === 'Backspace') {
+      const parent = $('a[data-cb-parent][href]') || $('[data-cb-parent][href]');
+      if (parent) {
+        event.preventDefault();
+        location.href = parent.getAttribute('href');
+      }
+      return;
+    }
+    if (key === '/') {
+      if (focusSearchShortcut()) event.preventDefault();
     }
   }
 
   /* ---------- 历史/生命周期 ---------- */
 
-  // 活内存状态是否已对应该快照目标 (BFCache 恢复/锚点导航等幂等场景).
   function snapshotMatchesState(snapshot) {
     if (snapshot.surface !== state.kind || snapshot.view !== state.view) return false;
     if (snapshot.surface === 'search') return (snapshot.q || '') === (state.q || '');
-    return (
-      canonicalTransportKey(snapshot.path) === canonicalTransportKey(state.path)
-    );
+    return canonicalTransportKey(snapshot.path) === canonicalTransportKey(state.path);
   }
 
   function restorePage() {
     if (!initialized) return;
     const snapshot = readSnapshot();
     if (snapshot) {
-      // 不把另一个页面的状态套在当前 DOM 上。特别是阅读页不能沿用列表的能力。
       if (snapshot.openInDesk || !snapshotMatchesState(snapshot) ||
           snapshot.sort !== state.rules.sort || snapshot.hidden !== Number(state.rules.hidden) ||
           snapshot.opened !== state.opened || snapshot.openedKind !== state.openedKind) {
@@ -2256,7 +2969,13 @@
       const changed = snapshot.selected !== state.selected;
       applySnapshot(snapshot);
       if (snapshot.legacy) replaceCurrentEntry();
-      if (changed && isBrowseView()) applyEntrySelection({ silent: true });
+      if (isBrowseView()) {
+        if (changed) {
+          if (snapshot.selected !== null) selectByIdentity(snapshot.selected, { silent: true });
+          else clearEntrySelection({ silent: true });
+        }
+        refreshEntryStates();
+      }
       return;
     }
     const same = isSearchLocation()
@@ -2287,13 +3006,14 @@
   function installListeners() {
     document.addEventListener('click', onDocumentClick);
     document.addEventListener('dblclick', onDocumentDblclick);
+    document.addEventListener('input', onDocumentInput);
+    document.addEventListener('submit', onDocumentSubmit);
     document.addEventListener('keydown', onKeydown);
     window.addEventListener('popstate', restorePage);
-    window.addEventListener('pageshow', e => { if (e.persisted) restorePage(); });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) restorePage(); });
     window.addEventListener('pagehide', onPageHide);
     if (window.matchMedia) {
-      window
-        .matchMedia('(prefers-color-scheme: dark)')
+      window.matchMedia('(prefers-color-scheme: dark)')
         .addEventListener('change', rethemeMermaids);
     }
     installTocSpyMql();
@@ -2317,29 +3037,23 @@
     }
     const pagePath = encodedPathOf(document.body);
     if (pagePath === null) {
-      // 完整页缺少规范 identity 时 fail-closed, 不从 location 或可见标题猜 action.
       initialized = true;
       installListeners();
       return;
     }
-    // 独立阅读导航: 只有合法 identity 才启用服务端 hidden 的依赖 JS 动作
-    // (上一分支 fail-closed 时不触及任何控件).
     if (surface === 'reading') installReadingNav();
-    // 1) 有效状态: managed 快照优先 (reload/popstate/BFCache 按该项恢复);
-    //    否则显式 URL > 保存偏好 > 默认.
     const snapshot = readSnapshot();
     const useSnapshot = snapshot?.surface === surface;
+    let initialScroll = null;
     if (useSnapshot) {
       applySnapshot(snapshot);
-      // 独立阅读位置: 只消费快照记录的窗口滚动 (进入书桌前的真实位置), 不依赖
-      // 浏览器对锚点或历史项的默认滚动恢复.
+      initialScroll = typeof snapshot.scroll === 'number' && Number.isFinite(snapshot.scroll)
+        ? snapshot.scroll : null;
       if (snapshot.openInDesk) {
         readingDirectory(true, snapshot);
         return;
       }
-      if (snapshot.surface === 'reading') {
-        restoreReadingScroll(snapshot.scroll);
-      }
+      if (snapshot.surface === 'reading') restoreReadingScroll(snapshot.scroll);
     } else {
       const explicit = explicitUrlRules();
       state.kind = surface;
@@ -2353,8 +3067,9 @@
       state.openedKind = null;
       state.selected = null;
     }
-    // 2) 服务器渲染内容与有效规则不一致 (URL 未显式携带、偏好覆盖默认):
-    //    浏览布局整页重取一次对齐内容 (同位置 replace, 不写偏好, 不新增历史).
+    density = loadDensityPref();
+    extraCols = loadExtraColsPref();
+    filterText = '';
     const bodySort = document.body.dataset.cbSort;
     const bodyHidden = document.body.dataset.cbHidden;
     const rulesMismatch =
@@ -2366,8 +3081,6 @@
       location.reload();
       return;
     }
-    // 3) 初始化规范化 (先于消费快照之后的 DOM 应用): 浏览页 URL 显式携带有效
-    //    规则与快照; 独立阅读页 URL 不变只补写快照.
     if (surface === 'reading') {
       if (!useSnapshot || rulesMismatch) replaceCurrentEntry();
     } else {
@@ -2380,32 +3093,40 @@
         replaceCurrentEntry(currentEntryUrlWithRules());
       }
     }
-    // 书桌与旧壳不共享事件监听器。切壳经完整页交接，历史只传身份和规则。
     if (state.view === 'desk' && surface === 'directory') {
       initialized = true;
       clearNativeCapability();
       installDesk({
         state, readPref, writePref, persistHidden, persistSort, treeUrl, treePathFromHref,
         isValidEncodedPath, parentEncodedPath, actionUrl, browseActionUrl, contextUrl,
-        replaceCurrentEntry, pushEntry, readSnapshot, applySnapshot, initialScroll: useSnapshot ? snapshot.scroll : null,
+        replaceCurrentEntry, pushEntry, readSnapshot, applySnapshot, initialScroll,
         handoff, persistView, readFragmentResponse, wrapperSurface, wrapperIsPlaceholder,
         isHtmlFile, isPdfFile, renderMermaidIn, renderJsonIn, installTocSpy,
         enhancePaper, canStartDeskResize, ownsDeskResize,
+        refreshEntryStates, findEntryByIdentity, selectEntry, selectByIdentity, selectedTarget,
+        selectedEntryKind, moveSelection, clearEntrySelection, syncPreviewToggleButton,
+        showToast, focusSearchShortcut, isEditableTarget,
       });
       return;
     }
     if (surface === 'reading' && state.view === null) {
-      if (enhancePaper(document.body, pagePath, window, useSnapshot && snapshot.scroll)) {
+      if (enhancePaper(document.body, pagePath, window, useSnapshot ? initialScroll : undefined)) {
         fullPageSpyDisposer?.();
         initFullPageTocSpy();
       }
     }
-    // 4) 应用视图与控件.
     if (isBrowseView()) {
+      prepareMain();
       syncControlState();
       applyViewContainers();
-      applyEntrySelection({ silent: true });
-      restoreOpenedPanel();
+      applyFilter();
+      if (state.selected !== null) selectByIdentity(state.selected, { silent: true, noScroll: true });
+      refreshEntryStates();
+      refreshFootStatus();
+      wireDetails(document);
+      installPageScrollThumb();
+      ensurePreviewThumb();
+      restoreOpenedPanel(initialScroll);
     } else {
       syncControlState();
     }
@@ -2416,38 +3137,30 @@
 
   function installDeskLink() {
     const group = document.querySelector('.cb-topbar .cb-view-group');
-    if (!isBrowseView() || !group) return;
+    if (state.kind !== 'search' || !isBrowseView() || !group) return;
+    if (group.querySelector('.cb-desk-link')) return;
     const button = document.createElement('button');
-    button.className = 'cb-icon-btn cb-desk-link';
-    button.textContent = '书桌';
-    button.onclick = () => {
-      persistView('desk');
-      const directory = state.kind === 'directory';
-      const file = directory && state.openedKind === 'reading' && state.opened;
-      handoff({ kind: 'directory', path: state.path, locate: directory ? state.selected : null,
-        opened: file || null, openedKind: file ? 'reading' : null, sameLocation: directory }, 'desk');
-    };
+    button.type = 'button';
+    button.className = 'cb-view-btn cb-desk-link';
+    button.setAttribute('aria-label', '书桌视图');
+    button.setAttribute('data-cb-tip', '书桌视图');
+    button.innerHTML = '<svg class="cb-ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M10 4v16M6 8h1m-1 4h1"/></svg>';
+    const label = document.createElement('span');
+    label.className = 'cb-view-label';
+    label.textContent = '书桌';
+    button.append(label);
     group.append(button);
   }
 
-  function enhancePaper(root, path, scroller, scroll, hash) {
+  function enhancePaper(root, path, scroller, scroll, hash, barSlot) {
     if (!/\.(md|org)$/i.test(path)) return;
     const doc = root.querySelector('.cb-doc');
     if (!doc || doc.classList.contains('cb-paper')) return;
     installDocLayout(doc);
-    return installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, actionUrl });
-  }
-
-  // 恢复已打开条目 (reload/popstate/BFCache): 不打开回退项; PDF 不自动新 tab.
-  function restoreOpenedPanel() {
-    const opened = state.opened;
-    if (opened === null || opened === '' || !isValidEncodedPath(opened)) return;
-    const entry = findEntryByIdentity(opened);
-    const domKind = entry ? entryKindOf(entry) : null;
-    const kind = domKind !== null ? domKind : state.openedKind === 'directory' ? 'dir' : 'file';
-    // 目录名 *.pdf 不是 PDF: kind 双条件保证 (DOM kind=dir 从不匹配).
-    if (isPdfFile(opened, kind)) return;
-    openPreview(opened, kind, { silent: true });
+    return installPaper({
+      doc, path, scroller, scroll, hash, readPref, writePref, actionUrl,
+      barSlot: barSlot || null,
+    });
   }
 
   if (typeof document !== 'undefined') {

@@ -135,145 +135,241 @@ fn sort_state_label(sort_by: SortBy) -> String {
     sort_option_label(sort_by.column, sort_by.order)
 }
 
-/// 自包含图标: 无外部字体/CDN, 颜色继承 currentColor, 由 aria-label 提供名称.
-fn icon(glyph: Markup) -> Markup {
+/// 新浏览壳使用的自包含 UI 图标 (24px 视框, 无外部资源).
+fn ui_icon(glyph: &str, class: &str) -> Markup {
     html! {
-        svg class="cb-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
-            focusable="false" fill="none" stroke="currentColor" stroke-width="1.5"
+        svg class=(class) viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"
+            focusable="false" fill="none" stroke="currentColor" stroke-width="1.7"
             stroke-linecap="round" stroke-linejoin="round" {
-            (glyph)
+            path d=(glyph) {}
         }
     }
 }
 
-fn icon_desk() -> Markup {
-    icon(html! {
-        rect x="1.5" y="2.5" width="13" height="11" {}
-        path d="M6 2.5v11" {}
-    })
-}
-
-fn icon_list() -> Markup {
-    icon(html! {
-        path d="M5.5 4h8" {}
-        path d="M5.5 8h8" {}
-        path d="M5.5 12h8" {}
-        circle cx="2.6" cy="4" r="1.1" fill="currentColor" stroke="none" {}
-        circle cx="2.6" cy="8" r="1.1" fill="currentColor" stroke="none" {}
-        circle cx="2.6" cy="12" r="1.1" fill="currentColor" stroke="none" {}
-    })
-}
-
-fn icon_grid() -> Markup {
-    icon(html! {
-        rect x="2.5" y="2.5" width="4.5" height="4.5" {}
-        rect x="9" y="2.5" width="4.5" height="4.5" {}
-        rect x="2.5" y="9" width="4.5" height="4.5" {}
-        rect x="9" y="9" width="4.5" height="4.5" {}
-    })
-}
-
-fn icon_eye() -> Markup {
-    icon(html! {
-        path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" {}
-        circle cx="8" cy="8" r="2" {}
-    })
-}
-
-/// 所在目录 (阅读导航): 向上回到父目录.
-fn icon_parent() -> Markup {
-    icon(html! {
-        path d="M8 13.5V3" {}
-        path d="M4 7l4-4 4 4" {}
-    })
-}
-
-/// 文件搜索 (阅读导航次级入口): 放大镜.
-fn icon_search() -> Markup {
-    icon(html! {
-        circle cx="7" cy="7" r="4.5" {}
-        path d="M10.5 10.5 14 14" {}
-    })
-}
-
-/// 下载原文件: 下箭头 + 落点基线.
-fn icon_download() -> Markup {
-    icon(html! {
-        path d="M8 2.5v7" {}
-        path d="M5 6.5 8 9.5l3-3" {}
-        path d="M3 13.5h10" {}
-    })
-}
-
-/// 复制链接: 两个叠放方框.
-fn icon_copy() -> Markup {
-    icon(html! {
-        rect x="5.5" y="2.5" width="8" height="8" {}
-        path d="M10.5 10.5v3h-8v-8h3" {}
-    })
-}
-
-/// 窄屏"更多": 三点.
-fn icon_more() -> Markup {
-    icon(html! {
-        circle cx="3.5" cy="8" r="1.1" fill="currentColor" stroke="none" {}
-        circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" {}
-        circle cx="12.5" cy="8" r="1.1" fill="currentColor" stroke="none" {}
-    })
-}
-
-/// 目录和搜索完整页：搜索、列表/网格、隐藏项和排序。
-///
-/// - 网格图标服务端 `aria-disabled` (无 JS 不伪造网格), 由客户端启用;
-///   列表入口是真实 anchor (当前浏览位置 + 有效显示规则), 无 JS 可用.
-/// - 隐藏项开关是 anchor (href = 切换后的 hidden, 保留 sort/q).
-/// - 排序入口是原生 details/summary (键盘可打开, 无 JS 可用), 十二个链接
-///   保留 q/hidden.
-/// - 无阅读表面的禁用分支: 阅读导航有自己的 [reading_nav] 动作组.
-/// - hover 与键盘焦点提示统一由 `data-cb-tip` + CSS ::after 呈现.
-fn topbar(q: Option<&str>, options: ListingOptions, list_href: &str) -> Markup {
-    let hidden_pressed = if options.show_hidden { "true" } else { "false" };
-    let toggled = ListingOptions {
-        sort_by: options.sort_by,
-        show_hidden: !options.show_hidden,
-    };
-    let hidden_toggle_href = browse_href(q, toggled);
-    let choices = sort_choices(q, options);
+fn icon_dots(class: &str) -> Markup {
     html! {
-        header.cb-topbar {
-            form.cb-search action="/__/search" method="get" role="search" {
-                input type="search" name="q" id="cb-search-q" placeholder="搜索文件"
-                    aria-label="搜索文件" autocomplete="off" value=(q.unwrap_or(""));
-                input type="hidden" name="sort" value=(sort_value(options));
-                input type="hidden" name="hidden" value=(hidden_value(options));
+        svg class=(class) viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"
+            focusable="false" fill="currentColor" stroke="none" {
+            circle cx="5" cy="12" r="1.4" {}
+            circle cx="12" cy="12" r="1.4" {}
+            circle cx="19" cy="12" r="1.4" {}
+        }
+    }
+}
+
+const G_DESK: &str = "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M10 4v16M6 8h1m-1 4h1";
+const G_LIST: &str = "M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11";
+const G_GRID: &str = "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z";
+const G_EYE: &str = "M2 12C6 2 18 2 22 12 18 22 6 22 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0";
+const G_SEARCH: &str = "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM16 16l5 5";
+const G_FILTER: &str = "M3 6h18M6 12h12m-9 6h6";
+const G_REFRESH: &str = "M20 10a8 8 0 1 0-1 7m-4-7h5V5";
+const G_UP: &str = "M12 20V4m-7 7 7-7 7 7";
+const G_LEFT: &str = "M15 5l-7 7 7 7";
+const G_CHEV: &str = "M6 9l6 6 6-6";
+const G_FILE_FRAME: &str = "M4 2h10l6 6v14H4zM14 2v6h6";
+const G_FOLDER: &str = "M2 7q0-1 1-1h6l2.5 3H21q1 0 1 1v9q0 1-1 1H3q-1 0-1-1zM2 11h20";
+const G_TXT: &str = "M8 10h6m-6 4h8m-8 4h5";
+const G_IMG: &str = "M5 18l5-5 3 3 2-2 4 4 M8 9h1";
+const G_PDF: &str = "M7 17Q15 3 12 11T17 16Q11 14 7 17";
+const G_CODE: &str = "M10 10l-3 3 3 3m4-6 3 3-3 3";
+const G_TABLE: &str = "M4 11h16M4 16h16M10 11v10";
+const G_OPEN: &str = "M13 4h7v7m0-7L10 14m0-9H5q-2 0-2 2v12q0 2 2 2h12q2 0 2-2v-5";
+const G_DOWNLOAD: &str = "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5";
+const G_PANEL: &str = "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M14 4v16M6 8h5M6 12h4";
+const G_CLOCK: &str = "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2";
+const G_KEYBOARD: &str =
+    "M2 5h20v14H2zM6 9h.1m4 0h.1m4 0h.1m4 0h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M9 15h6";
+const G_CROSS: &str = "M12 2v5m0 10v5M2 12h5m10 0h5M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0";
+
+fn u_icon_desk() -> Markup {
+    ui_icon(G_DESK, "cb-ui-icon")
+}
+fn u_icon_list() -> Markup {
+    ui_icon(G_LIST, "cb-ui-icon")
+}
+fn u_icon_grid() -> Markup {
+    ui_icon(G_GRID, "cb-ui-icon")
+}
+fn u_icon_eye() -> Markup {
+    ui_icon(G_EYE, "cb-ui-icon")
+}
+fn u_icon_search() -> Markup {
+    ui_icon(G_SEARCH, "cb-ui-icon")
+}
+fn u_icon_filter() -> Markup {
+    ui_icon(G_FILTER, "cb-ui-icon")
+}
+fn u_icon_refresh() -> Markup {
+    ui_icon(G_REFRESH, "cb-ui-icon")
+}
+fn u_icon_up() -> Markup {
+    ui_icon(G_UP, "cb-ui-icon")
+}
+fn u_icon_left() -> Markup {
+    ui_icon(G_LEFT, "cb-ui-icon")
+}
+fn u_icon_chev() -> Markup {
+    ui_icon(G_CHEV, "cb-ui-icon")
+}
+fn u_icon_open() -> Markup {
+    ui_icon(G_OPEN, "cb-ui-icon")
+}
+fn u_icon_download() -> Markup {
+    ui_icon(G_DOWNLOAD, "cb-ui-icon")
+}
+fn u_icon_panel() -> Markup {
+    ui_icon(G_PANEL, "cb-ui-icon")
+}
+fn u_icon_clock() -> Markup {
+    ui_icon(G_CLOCK, "cb-ui-icon")
+}
+fn u_icon_keyboard() -> Markup {
+    ui_icon(G_KEYBOARD, "cb-ui-icon")
+}
+fn u_icon_cross() -> Markup {
+    ui_icon(G_CROSS, "cb-ui-icon")
+}
+
+/// 条目视觉类别 (类型色/图标/纸张标注共用): 目录与文件按扩展名分类,
+/// 无扩展名归 text; 仅用于显示, 不改变服务端条目类型排序.
+fn entry_tone(f: &FileMeta) -> &'static str {
+    if f.is_directory {
+        return "folder";
+    }
+    let ext = f
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "pdf" => "pdf",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "avif" | "ico" | "bmp" => "image",
+        "md" => "md",
+        "org" => "org",
+        "csv" | "tsv" | "xls" | "xlsx" | "xlsm" | "xlsb" | "ods" | "numbers" => "data",
+        "html" | "htm" | "xml" | "css" | "js" | "mjs" | "cjs" | "ts" | "json" | "rs" | "py"
+        | "go" | "java" | "c" | "h" | "cpp" | "hpp" | "sh" | "yaml" | "yml" | "toml" | "nix"
+        | "svelte" | "vue" | "rb" | "php" | "kt" | "swift" | "dart" | "zig" => "code",
+        "mp3" | "wav" | "flac" | "m4a" | "ogg" | "mp4" | "mov" | "mkv" | "webm" => "media",
+        _ => "text",
+    }
+}
+
+/// 时间显示压缩: 完整时间戳省略秒 (列表/网格视觉列宽); 其他文本原样返回.
+fn compact_time(value: String) -> String {
+    let bytes = value.as_bytes();
+    if value.len() == 19
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[10] == b' '
+        && bytes[13] == b':'
+        && bytes[16] == b':'
+    {
+        value[..16].to_string()
+    } else {
+        value
+    }
+}
+
+/// 列表“类型”列显示文本: 设计稿中的可读类型名, 未知扩展名仍用显示 codec 转义.
+fn entry_type_label(f: &FileMeta) -> String {
+    if f.is_directory {
+        return "文件夹".to_string();
+    }
+    let ext = f
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("md") => "Markdown".to_string(),
+        Some("org") => "Org 文档".to_string(),
+        Some("html") | Some("htm") => "HTML 网页".to_string(),
+        Some("css") => "CSS 样式".to_string(),
+        Some("js") | Some("mjs") | Some("cjs") => "JavaScript".to_string(),
+        Some("ts") => "TypeScript".to_string(),
+        Some("json") => "JSON 数据".to_string(),
+        Some("csv") | Some("tsv") => "CSV 表格".to_string(),
+        Some("xls") | Some("xlsx") | Some("xlsm") | Some("xlsb") | Some("ods")
+        | Some("numbers") => "电子表格".to_string(),
+        Some("pdf") => "PDF 文档".to_string(),
+        Some("png") => "PNG 图像".to_string(),
+        Some("jpg") | Some("jpeg") => "JPEG 图像".to_string(),
+        Some("gif") => "GIF 图像".to_string(),
+        Some("svg") => "SVG 图像".to_string(),
+        Some("webp") => "WebP 图像".to_string(),
+        Some("txt") => "纯文本".to_string(),
+        Some("rs") => "Rust".to_string(),
+        Some("py") => "Python".to_string(),
+        Some("mp4") | Some("mov") | Some("mkv") | Some("webm") => "视频".to_string(),
+        Some("mp3") | Some("wav") | Some("flac") | Some("m4a") | Some("ogg") => "音频".to_string(),
+        _ => f
+            .extension()
+            .map(escape_os_name)
+            .filter(|e| !e.is_empty())
+            .unwrap_or_else(|| "文件".to_string()),
+    }
+}
+
+/// 文件名显示拆分: (stem, 含点后缀). 后缀为扩展名经显示 codec 转义, 长名
+/// 省略 stem 时保住后缀; 拆分仅在显示字符串尾部确为后缀时发生 (安全回退).
+fn display_name_parts(f: &FileMeta) -> (String, String) {
+    let full = escape_os_name(
+        f.relative_to_root
+            .file_name()
+            .unwrap_or_else(|| OsStr::new("")),
+    );
+    let Some(ext) = f.extension() else {
+        return (full, String::new());
+    };
+    let suffix = format!(".{}", escape_os_name(ext));
+    if full.len() > suffix.len() && full.ends_with(&suffix) {
+        let stem = full[..full.len() - suffix.len()].to_string();
+        (stem, suffix)
+    } else {
+        (full, String::new())
+    }
+}
+
+/// 行内/标题文件名: stem 与后缀各用 bdi 隔离; CSS 截断 stem 保留后缀.
+fn entry_name_markup(f: &FileMeta) -> Markup {
+    let (stem, suffix) = display_name_parts(f);
+    if suffix.is_empty() {
+        html! { bdi class="cb-name-stem" dir="auto" { (stem) } }
+    } else {
+        html! {
+            bdi class="cb-name-stem" dir="auto" { (stem) }
+            bdi class="cb-name-suffix" dir="auto" { (suffix) }
+        }
+    }
+}
+
+/// 行/网格条目类型图标.
+fn entry_symbol(f: &FileMeta) -> Markup {
+    let tone = entry_tone(f);
+    if f.is_directory {
+        html! {
+            span class=(format!("cb-symbol cb-tone-{tone}")) aria-hidden="true" {
+                (ui_icon(G_FOLDER, "cb-symbol-svg"))
             }
-            div.cb-view-group role="group" aria-label="浏览视图" {
-                a class="cb-icon-btn cb-view-btn" data-cb-view="list" href=(list_href)
-                    aria-pressed="true" aria-label="列表视图" data-cb-tip="列表视图" {
-                    (icon_list())
-                }
-                button type="button" class="cb-icon-btn cb-view-btn" data-cb-view="grid"
-                    aria-pressed="false" aria-disabled="true" aria-label="网格视图"
-                    data-cb-tip="网格视图（需启用 JavaScript）" {
-                    (icon_grid())
-                }
-            }
-            a class="cb-icon-btn cb-hidden-toggle" data-cb-hidden-toggle href=(hidden_toggle_href)
-                aria-pressed=(hidden_pressed) aria-label="显示隐藏项"
-                data-cb-tip="显示隐藏项" {
-                (icon_eye())
-            }
-            details class="cb-sort" {
-                summary data-cb-sort-summary data-cb-tip="排序" {
-                    "排序"
-                    span class="cb-sort-state" data-cb-sort-state { (sort_state_label(options.sort_by)) }
-                }
-                div class="cb-sort-menu" role="group" aria-label="排序方式" {
-                    @for choice in choices {
-                        a href=(choice.href) data-cb-sort=(choice.value)
-                            aria-current=[choice.active.then_some("true")] {
-                            (choice.label)
-                        }
+        }
+    } else {
+        let mark = match tone {
+            "pdf" => G_PDF,
+            "image" => G_IMG,
+            "code" => G_CODE,
+            "data" => G_TABLE,
+            "md" | "org" | "text" | "media" => G_TXT,
+            _ => "",
+        };
+        html! {
+            span class=(format!("cb-symbol cb-tone-{tone}")) aria-hidden="true" {
+                svg class="cb-symbol-svg" viewBox="0 0 24 24" width="19" height="19"
+                    aria-hidden="true" focusable="false" fill="none" stroke="currentColor"
+                    stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" {
+                    path d=(G_FILE_FRAME) {}
+                    @if !mark.is_empty() {
+                        path d=(mark) {}
                     }
                 }
             }
@@ -281,9 +377,234 @@ fn topbar(q: Option<&str>, options: ListingOptions, list_href: &str) -> Markup {
     }
 }
 
-/// 目录完整页 (可信 UI): 共享页面骨架 + 面包屑 + 隐藏 h1 + 6 列 striped 表格 +
-/// 网格 + 预览面板; native_token 为 Some 时 head 嵌入 token meta 并渲染
-/// native-open 控制. 列表入口是当前目录 + 有效显示规则.
+/// 网格非图片文件的纸张图标: 折角纸张 + 类型色 + 后缀标牌 (无内容转换).
+fn entry_paper_icon(f: &FileMeta) -> Markup {
+    let mark = match f.extension() {
+        Some(ext) => {
+            let e = escape_os_name(ext);
+            if e.is_ascii() {
+                e.to_ascii_uppercase()
+            } else {
+                e
+            }
+        }
+        None => "FILE".to_string(),
+    };
+    html! {
+        svg class="cb-papericon" viewBox="0 0 80 86" aria-hidden="true" focusable="false" {
+            path d="M20 5h30l15 15v55q0 6-6 6H20q-6 0-6-6V11q0-6 6-6" fill="#fff" {}
+            path d="M49 5v12q0 4 4 4h12Z" fill="currentColor" opacity="0.36" {}
+            path d="M24 31h29M24 37h24M24 43h17" stroke="currentColor" stroke-width="2.8"
+                stroke-linecap="round" opacity="0.34" {}
+            rect x="12" y="51" rx="4" width="56" height="22" fill="currentColor" {}
+            text x="40" y="66" text-anchor="middle" fill="#fff" font-size="12"
+                font-weight="650" font-family="-apple-system,Arial,sans-serif" { (mark) }
+        }
+    }
+}
+
+/// 条目所在目录显示 (搜索页网格副标题/细行): 父路径逐段显示 codec, 分隔符外置.
+fn search_parent_markup(f: &FileMeta) -> Markup {
+    match f.relative_to_root.parent() {
+        None => html! { "/" },
+        Some(parent) if parent.as_os_str().is_empty() => html! { "/" },
+        Some(parent) => html! { (path_label_markup(parent)) },
+    }
+}
+
+/// 目录/搜索工具条 (视图内顶部): 当前目录筛选或跨目录搜索、计数、排序、预览开关.
+fn browse_tools(q: Option<&str>, options: ListingOptions, files: &[FileMeta]) -> Markup {
+    let dirs = files.iter().filter(|f| f.is_directory).count();
+    let docs = files.len() - dirs;
+    let choices = sort_choices(q, options);
+    html! {
+        div.cb-tools {
+            div.cb-tools-inner.inside {
+                @if let Some(query) = q {
+                    form class="cb-search cb-tools-search" action="/__/search" method="get" role="search" {
+                        label.cb-filter {
+                            span.cb-scope { "全部目录" }
+                            (u_icon_search())
+                            input type="search" name="q" id="cb-tools-q" placeholder="搜索所有目录"
+                                aria-label="搜索所有目录" autocomplete="off" value=(query);
+                        }
+                        input type="hidden" name="sort" value=(sort_value(options));
+                        input type="hidden" name="hidden" value=(hidden_value(options));
+                        button type="submit" class="cb-btn cb-search-submit" { "搜索" }
+                    }
+                } @else {
+                    label.cb-filter data-cb-js-only hidden {
+                        (u_icon_filter())
+                        input type="search" id="cb-filter-input" data-cb-filter
+                            placeholder="筛选当前目录" aria-label="筛选当前目录" autocomplete="off" {}
+                        kbd { "/" }
+                    }
+                }
+                div.cb-counts {
+                    button type="button" class="cb-count-btn" data-cb-jump="dirs" {
+                        b { (dirs) } " 文件夹"
+                    }
+                    span.cb-dot { "·" }
+                    button type="button" class="cb-count-btn" data-cb-jump="files" {
+                        b { (docs) } " 文件"
+                    }
+                }
+                span.cb-gap {}
+                details.cb-sort {
+                    summary data-cb-sort-summary aria-label="排序" data-cb-tip="排序" {
+                        span.cb-sort-state data-cb-sort-state { (sort_state_label(options.sort_by)) }
+                        span.cb-chev { (u_icon_chev()) }
+                    }
+                    div.cb-sort-menu role="group" aria-label="排序方式" {
+                        @for choice in choices {
+                            a href=(choice.href) data-cb-sort=(choice.value)
+                                aria-current=[choice.active.then_some("true")] {
+                                (choice.label)
+                            }
+                        }
+                    }
+                }
+                button type="button" class="cb-btn cb-preview-toggle" data-cb-preview-toggle
+                    data-cb-js-only hidden aria-pressed="false" aria-label="预览选中文件"
+                    data-cb-tip="预览选中文件" {
+                    (u_icon_panel())
+                    span.cb-btn-label { "预览" }
+                }
+            }
+        }
+    }
+}
+
+/// 浏览区页脚: 条目数、当前选中/打开提示与快捷键提示 (桌面显示).
+fn browse_foot(total: usize) -> Markup {
+    html! {
+        footer.cb-foot {
+            span.cb-foot-count data-cb-foot-count { (total) " 项" }
+            span.cb-foot-chosen data-cb-foot-chosen role="status" {}
+            span.cb-foot-hints {
+                kbd { "J" } kbd { "K" } " 选择"
+                kbd { "P" } " 预览"
+                kbd { "V" } " 切换视图"
+            }
+        }
+    }
+}
+
+/// 目录/搜索完整页顶栏: 品牌、路径、视图切换、全局搜索、刷新与浏览选项.
+fn topbar(
+    q: Option<&str>,
+    options: ListingOptions,
+    list_href: &str,
+    breadcrumb: Markup,
+    parent_href: Option<&str>,
+    surface: &'static str,
+    identity: Option<&str>,
+) -> Markup {
+    let hidden_pressed = if options.show_hidden { "true" } else { "false" };
+    let toggled = ListingOptions {
+        sort_by: options.sort_by,
+        show_hidden: !options.show_hidden,
+    };
+    let hidden_toggle_href = browse_href(q, toggled);
+    let root_href = path_href("", options);
+    let refresh_href = if surface == "search" {
+        browse_href(q, options)
+    } else {
+        path_href(identity.unwrap_or(""), options)
+    };
+    html! {
+        header.cb-topbar {
+            a class="cb-brand" href=(root_href) aria-label="Chapbook 首页" {
+                span.cb-brand-mark aria-hidden="true" {}
+                span.cb-brand-name { "Chapbook" }
+            }
+            div.cb-path {
+                @if let Some(parent) = parent_href {
+                    a class="cb-icon-btn cb-path-up" data-cb-parent href=(parent)
+                        aria-label="上级目录" title="上级目录" data-cb-tip="上级目录" {
+                        (u_icon_up())
+                    }
+                }
+                (breadcrumb)
+            }
+            div.cb-view-group role="group" aria-label="浏览视图" {
+                @if surface == "directory" {
+                    button type="button" class="cb-view-btn cb-desk-link" data-cb-view="desk"
+                        aria-pressed="false" aria-disabled="true" aria-label="书桌视图"
+                        data-cb-tip="书桌视图" {
+                        (u_icon_desk())
+                        span.cb-view-label { "书桌" }
+                    }
+                }
+                a class="cb-view-btn" data-cb-view="list" href=(list_href)
+                    aria-pressed="true" aria-label="列表视图" data-cb-tip="列表视图" {
+                    (u_icon_list())
+                    span.cb-view-label { "列表" }
+                }
+                button type="button" class="cb-view-btn" data-cb-view="grid"
+                    aria-pressed="false" aria-disabled="true" aria-label="网格视图"
+                    data-cb-tip="网格视图（需启用 JavaScript）" {
+                    (u_icon_grid())
+                    span.cb-view-label { "网格" }
+                }
+            }
+            details.cb-finder {
+                summary class="cb-icon-btn cb-finder-summary" aria-label="搜索所有目录"
+                    title="搜索所有目录" data-cb-tip="搜索所有目录" {
+                    (u_icon_search())
+                }
+                div.cb-finder-pop {
+                    form class="cb-search" action="/__/search" method="get" role="search" {
+                        label.cb-filter {
+                            span.cb-scope { "全部目录" }
+                            (u_icon_search())
+                            input type="search" name="q" id="cb-search-q" placeholder="搜索所有目录"
+                                aria-label="搜索所有目录" autocomplete="off" value=(q.unwrap_or(""));
+                        }
+                        input type="hidden" name="sort" value=(sort_value(options));
+                        input type="hidden" name="hidden" value=(hidden_value(options));
+                        button type="submit" class="cb-btn cb-search-submit" { "搜索" }
+                    }
+                }
+            }
+            a class="cb-icon-btn cb-refresh" href=(refresh_href) aria-label="刷新"
+                title="刷新" data-cb-tip="刷新" {
+                (u_icon_refresh())
+            }
+            details.cb-more {
+                summary class="cb-icon-btn cb-more-btn" aria-label="浏览选项"
+                    title="浏览选项" data-cb-tip="浏览选项" {
+                    (icon_dots("cb-ui-icon"))
+                }
+                div class="cb-menu-panel cb-more-menu" role="group" aria-label="浏览选项" {
+                    h4 { "浏览选项" }
+                    a class="cb-menu-item cb-menu-check" data-cb-hidden-toggle href=(hidden_toggle_href)
+                        aria-pressed=(hidden_pressed) {
+                        (u_icon_eye())
+                        span { "显示隐藏项" }
+                    }
+                    button type="button" class="cb-menu-item cb-menu-check" data-cb-compact-toggle
+                        data-cb-js-only hidden aria-pressed="false" {
+                        (u_icon_list())
+                        span { "紧凑排列" }
+                    }
+                    button type="button" class="cb-menu-item cb-menu-check" data-cb-extra-cols-toggle
+                        data-cb-js-only hidden aria-pressed="false" {
+                        (u_icon_clock())
+                        span { "访问与创建时间" }
+                    }
+                    hr {}
+                    button type="button" class="cb-menu-item" data-cb-help data-cb-js-only hidden {
+                        (u_icon_keyboard())
+                        span { "快捷键与说明" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 目录完整页 (可信 UI): 共享页面骨架 + 隐藏 h1 + 工具条 + 列表/网格 + 预览面板.
 pub fn dir_page(
     root: &Path,
     path: &Path,
@@ -293,10 +614,23 @@ pub fn dir_page(
 ) -> Markup {
     let title = dir_title(root, path);
     let identity = encode_relative_path(path.strip_prefix(root).unwrap_or(Path::new("")));
+    let parent_href = path
+        .parent()
+        .and_then(|parent| parent.strip_prefix(root).ok())
+        .and_then(encode_relative_path)
+        .map(|encoded| path_href(&encoded, options));
     let content = html! {
         h1 class="cb-visually-hidden" { "目录 " (title) " 中的文件" }
-        (dir_table(root, path, files, options, native_token))
-        (entry_grid(files, options, true))
+        (browse_tools(None, options, files))
+        div.cb-scroll-wrap {
+            div class="cb-scroll" data-cb-scroll tabindex="-1" {
+                div.inside.cb-stack {
+                    (dir_table(files, options, native_token))
+                    (entry_grid(files, options, true, native_token, false))
+                }
+            }
+        }
+        (browse_foot(files.len()))
     };
     page_shell(PageShell {
         title,
@@ -309,7 +643,7 @@ pub fn dir_page(
         breadcrumb: breadcrumb_markup(root, path, options),
         content,
         list_href: browse_href(None, options),
-        parent_href: None,
+        parent_href,
     })
 }
 
@@ -320,7 +654,7 @@ fn dir_title(root: &Path, path: &Path) -> String {
 }
 
 /// 搜索完整页 (可信 UI): 同一共享骨架 + 面包屑 (root 链接 + 纯文本 搜索) +
-/// 4 列结果表 + 网格 + 截断/空结果提示; 行序即 SearchResult 的确定性顺序.
+/// 工具条 + 结果列表/网格 + 截断/空结果提示; 行序即 SearchResult 的确定性顺序.
 pub fn search_page(
     root: &Path,
     query: &str,
@@ -329,8 +663,16 @@ pub fn search_page(
     native_token: Option<&str>,
 ) -> Markup {
     let content = html! {
-        h6.cb-heading { "搜索：" (query) }
-        (search_results(result, options, true, native_token))
+        h6 class="cb-visually-hidden" { "搜索：" (query) }
+        (browse_tools(Some(query), options, &result.entries))
+        div.cb-scroll-wrap {
+            div class="cb-scroll" data-cb-scroll tabindex="-1" {
+                div.inside.cb-stack {
+                    (search_results(result, options, true, native_token))
+                }
+            }
+        }
+        (browse_foot(result.entries.len()))
     };
     let breadcrumb = html! {
         nav.cb-breadcrumb aria-label="面包屑" {
@@ -372,11 +714,10 @@ pub fn dir_fragment(
     let title = display_path_text(rel);
     let title_markup = display_path_markup(rel);
     let body = html! {
-        ul class="cb-dir-mini" {
+        ul.cb-dir-mini {
             @for f in files {
                 li data-kind=(if f.is_directory { "dir" } else { "file" }) {
-                    // 可操作条目: anchor + 自身 encoded identity (供面板下钻);
-                    // href 用共享编码器 + 有效显示规则, 非 UTF-8 条目 display-only
+                    (entry_symbol(f))
                     @if let Some(enc) = f.browser_path_encoded() {
                         a href=(format!("/{enc}?{}", listing_query(options)))
                             data-native-path-encoded=(enc) {
@@ -441,14 +782,13 @@ fn search_results(
             p.cb-empty { "没有找到匹配的文件。" }
         } @else {
             (search_table(result, options, with_ids, native_token))
-            (entry_grid(&result.entries, options, with_ids))
+            (entry_grid(&result.entries, options, with_ids, native_token, true))
         }
     }
 }
 
-/// 共享页面骨架 (目录页/搜索页共用): head (Materialize CSS / theme /
-/// chapbook-doc.css / browser JS defer / title / viewport / 可选 token meta),
-/// 顶部工具区, 面包屑, main (搜索页带 `data-cb-parent`) 与预览面板.
+/// 共享页面骨架 (目录页/搜索页共用): head (样式 / JS defer / 可选 token meta),
+/// 顶部浏览壳, 主浏览区与按需预览面板.
 struct PageShell {
     title: String,
     surface: &'static str,
@@ -472,12 +812,9 @@ fn page_shell(shell: PageShell) -> Markup {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1, minimum-scale=1";
                 title { (shell.title) }
-                link rel="stylesheet" href="/__/static/css/materialize.min.css";
-                link rel="stylesheet" href="/__/static/css/chapbook-theme.css";
                 link rel="stylesheet" href="/__/static/css/chapbook-doc.css";
-                // KaTeX: 目录页预览面板与书桌阅读栏是文档片段的宿主,
-                // 预加载样式表 (字体按需加载); 与 doc_page 同一资产.
                 link rel="stylesheet" href="/__/static/katex/katex.min.css";
+                link rel="stylesheet" href="/__/static/css/chapbook-theme.css";
                 script src="/__/static/js/chapbook-browser.js" defer {}
                 @if let Some(token) = &shell.native_token {
                     meta name="cb-native-open-token" content=(token);
@@ -490,38 +827,61 @@ fn page_shell(shell: PageShell) -> Markup {
                 data-native-path-encoded=[shell.identity.as_deref()]
                 data-cb-query=[shell.q.as_deref()]
                 data-kind=[shell.kind] {
-                (topbar(shell.q.as_deref(), shell.options, &shell.list_href))
-                (shell.breadcrumb)
-                // 搜索页 Backspace 目标: root (保留有效显示规则); 目录页由 ../ 行
-                // 链接承担同一职责.
-                @if let Some(parent) = &shell.parent_href {
-                    main.cb-main data-cb-parent=(parent) {
-                        (shell.content)
-                    }
-                } @else {
-                    main.cb-main {
-                        (shell.content)
-                    }
-                }
-                aside.cb-preview id="cb-preview" hidden {
-                    div.cb-preview-toolbar {
-                        span.cb-preview-title id="cb-preview-title" { bdi dir="auto" {} }
-                        span.cb-preview-actions {
-                            // HTML 文件专用: JS 在 target 确认为 .html/.htm 时显示,
-                            // 文案在 页面/源码 之间切换; 无 JS 时保持 hidden.
-                            button type="button" data-cb-action="source"
-                                title="查看源码" aria-pressed="false" hidden { "源码" }
-                            button type="button" data-cb-action="full" title="当前 tab 打开" { "打开" }
-                            button type="button" data-cb-action="new" title="新 tab 打开" { "新标签" }
-                            button type="button" data-cb-action="download" title="下载" { "下载" }
-                            @if shell.native_token.is_some() {
-                                button type="button" data-cb-action="native" title="本机默认应用打开" { "本机打开" }
-                            }
-                            button type="button" data-cb-action="close" title="关闭" { "✕" }
-                            span.cb-native-feedback aria-live="polite" {}
+                (topbar(
+                    shell.q.as_deref(),
+                    shell.options,
+                    &shell.list_href,
+                    shell.breadcrumb,
+                    shell.parent_href.as_deref(),
+                    shell.surface,
+                    shell.identity.as_deref(),
+                ))
+                div.cb-workspace {
+                    @if let Some(parent) = &shell.parent_href {
+                        main.cb-main data-cb-parent=(parent) {
+                            (shell.content)
+                        }
+                    } @else {
+                        main.cb-main {
+                            (shell.content)
                         }
                     }
-                    div.cb-preview-content id="cb-preview-content" {}
+                    aside.cb-preview id="cb-preview" hidden aria-label="预览" {
+                        div.cb-preview-toolbar {
+                            button type="button" class="cb-icon-btn cb-preview-back" data-cb-preview-back
+                                aria-label="返回文件" title="返回文件" {
+                                (u_icon_left())
+                                span { "文件" }
+                            }
+                            span.cb-preview-title id="cb-preview-title" { bdi dir="auto" {} }
+                            span.cb-paper-tools data-cb-paper-tools {}
+                            span.cb-preview-actions {
+                                // HTML 文件专用: JS 在 target 确认为 .html/.htm 时显示,
+                                // 文案在 页面/源码 之间切换; 无 JS 时保持 hidden.
+                                button type="button" data-cb-action="source" class="cb-text-btn"
+                                    title="查看源码" aria-pressed="false" hidden { "源码" }
+                                button type="button" data-cb-action="full" class="cb-text-btn"
+                                    title="当前 tab 打开" { "打开" }
+                                button type="button" data-cb-action="new" class="cb-text-btn"
+                                    title="新 tab 打开" { "新标签" }
+                                button type="button" data-cb-action="download" class="cb-text-btn"
+                                    title="下载" { "下载" }
+                                @if shell.native_token.is_some() {
+                                    button type="button" data-cb-action="native" class="cb-text-btn"
+                                        title="本机默认应用打开" { "本机打开" }
+                                }
+                                button type="button" data-cb-action="close" class="cb-text-btn"
+                                    title="关闭" aria-label="关闭预览" { "✕" }
+                                span.cb-native-feedback aria-live="polite" {}
+                            }
+                            button type="button" class="cb-icon-btn cb-preview-more-btn"
+                                data-cb-preview-more aria-label="阅读操作" aria-expanded="false"
+                                title="阅读操作" {
+                                (icon_dots("cb-ui-icon"))
+                            }
+                        }
+                        div.cb-preview-content id="cb-preview-content" {}
+                    }
                 }
             }
         }
@@ -569,64 +929,40 @@ fn breadcrumb_crumbs(root: &Path, path: &Path) -> Vec<(OsString, Option<String>)
     crumbs
 }
 
-/// 目录表格: 6 列保持既有结构 (thead 排序链接 + tbody 条纹行 + 父行 colspan=6);
-/// 行尾 action 放在最后单元格内, 不新增第 7 列. 所有链接保留有效显示规则.
-fn dir_table(
-    root: &Path,
-    path: &Path,
-    files: &[FileMeta],
-    options: ListingOptions,
-    native_token: Option<&str>,
-) -> Markup {
-    let parent_href = path
-        .parent()
-        .and_then(|parent| parent.strip_prefix(root).ok())
-        .and_then(encode_relative_path)
-        .map(|encoded| path_href(&encoded, options));
+/// 列表单元格内容: 名称/类型/大小/修改时间常显, 访问/创建时间作为额外列.
+fn dir_table(files: &[FileMeta], options: ListingOptions, native_token: Option<&str>) -> Markup {
     html! {
         section class="cb-view cb-view-list" id="cb-view-list" {
-            table class="striped" {
-                // 表头放进 thead: 浏览器会把 table 下的裸 tr 包进隐式 tbody,
-                // 导致表头被条纹染色 (v2 的灰色带就是这么来的)
+            table class="cb-table cb-table-dir" {
                 thead { (table_header(options.sort_by, options, None)) }
                 tbody {
-                    @if path != root {
-                        // colspan 覆盖全行: 单 td 行的条纹/背景只会染到单元格区域;
-                        // 绝对 root-relative URL 同供原生 ../ 链接与 JS Backspace,
-                        // 避免 slashless 当前 URL 把相对 "../" 多解析一级.
-                        tr {
-                            td colspan="6" {
-                                @if let Some(href) = &parent_href {
-                                    a href=(href) data-cb-parent { "../" }
-                                } @else {
-                                    "../"
-                                }
-                            }
-                        }
-                    }
                     @for f in files {
                         (entry_row(
                             f,
                             vec![
-                                html! { (f.type_label()) },
+                                html! { (entry_type_label(f)) },
                                 html! { (f.human_size()) },
-                                html! { (format_time(f.last_modified_time)) },
-                                html! { (format_time(f.last_access_time)) },
+                                html! { (compact_time(format_time(f.last_modified_time))) },
                             ],
-                            html! { (format_time(f.creation_time)) },
+                            html! { (compact_time(format_time(f.last_access_time))) },
+                            html! { (compact_time(format_time(f.creation_time))) },
                             options,
                             native_token,
+                            false,
                         ))
                     }
                 }
+            }
+            @if files.is_empty() {
+                p.cb-empty { "这个目录是空的" }
             }
         }
     }
 }
 
-/// 搜索结果表: 4 列 (名称/位置/大小/修改时间). 行尾 action 与目录表同一簇
-/// (最后单元格内); native-open 只在完整搜索页有 token 时出现. 位置列: 父目录
-/// 整条 UTF-8 时链接 (保留 hidden, 不带 q), 否则逐段显示 codec.
+/// 搜索结果表: 名称/位置/大小/修改时间 (+ 操作列). 位置列: 父目录整条 UTF-8
+/// 时链接 (保留有效规则, 不带 q), 否则逐段显示 codec; native-open 只在完整
+/// 搜索页有 token 时出现.
 fn search_table(
     result: &SearchResult,
     options: ListingOptions,
@@ -635,18 +971,30 @@ fn search_table(
 ) -> Markup {
     html! {
         section class="cb-view cb-view-list" id=[with_ids.then_some("cb-view-list")] {
-            table class="striped" {
+            table class="cb-table cb-table-search" {
                 thead {
-                    tr { th { "名称" } th { "位置" } th { "大小" } th { "修改时间" } }
+                    tr {
+                        th { "名称" }
+                        th { "位置" }
+                        th { "大小" }
+                        th { "修改时间" }
+                        th class="cb-col-actions" { span.cb-visually-hidden { "操作" } }
+                    }
                 }
                 tbody {
                     @for f in &result.entries {
                         (entry_row(
                             f,
-                            vec![search_location_cell(f, options), html! { (f.human_size()) }],
-                            html! { (format_time(f.last_modified_time)) },
+                            vec![
+                                html! { (search_location_cell(f, options)) },
+                                html! { (f.human_size()) },
+                                html! { (compact_time(format_time(f.last_modified_time))) },
+                            ],
+                            html! { (compact_time(format_time(f.last_access_time))) },
+                            html! { (compact_time(format_time(f.creation_time))) },
                             options,
                             native_token,
+                            true,
                         ))
                     }
                 }
@@ -657,16 +1005,18 @@ fn search_table(
 
 /// 数据行 (目录表/搜索表共用): 行级 identity (data-browser-entry /
 /// ASCII-only encoded path / 安全 label attributes), 名称单元格 (可操作 anchor
-/// 或 display-only + 提示), 中间单元格, 以及放在最后单元格内的行尾 action 簇.
+/// 或 display-only + 提示), 中间单元格, 额外两列 (访问/创建), 以及操作单元格.
 /// 名称 anchor 的 href 保留有效显示规则 (进入子目录/打开文件不丢规则);
 /// href() 为 None 的路径 (非 UTF-8) 是 display-only 行: 只渲染名称, 不产生锚点,
 /// 更不能 emit href="" (空 href 点击会导航回当前目录).
 fn entry_row(
     f: &FileMeta,
     middle: Vec<Markup>,
-    last: Markup,
+    access: Markup,
+    creation: Markup,
     options: ListingOptions,
     native_token: Option<&str>,
+    is_search: bool,
 ) -> Markup {
     let label = entry_label_text(f);
     let encoded = f.browser_path_encoded();
@@ -674,19 +1024,36 @@ fn entry_row(
     let name_href = f
         .href()
         .map(|href| format!("{href}?{}", listing_query(options)));
+    let fine = if is_search {
+        html! { (search_parent_markup(f)) }
+    } else {
+        html! { (f.human_size()) " · " (compact_time(format_time(f.last_modified_time))) }
+    };
     let body = html! {
-        @if let Some(href) = name_href {
-            td { a href=(href) { (entry_label(f)) } }
-        } @else {
-            td {
-                (entry_label(f))
-                span.cb-non-utf8 { "非 UTF-8 名称（仅显示）" }
+        td.cb-col-name {
+            div.cb-name {
+                (entry_symbol(f))
+                div.cb-name-wrap {
+                    @if let Some(href) = name_href {
+                        a class="cb-title" href=(href) { (entry_name_markup(f)) }
+                    } @else {
+                        span.cb-title {
+                            (entry_name_markup(f))
+                            span.cb-non-utf8 { "非 UTF-8 名称（仅显示）" }
+                        }
+                    }
+                    span.cb-fine { (fine) }
+                }
             }
         }
         @for cell in middle {
             td { (cell) }
         }
-        td { (last) (entry_actions(f, native_token)) }
+        @if !is_search {
+            td.cb-extra { (access) }
+            td.cb-extra { (creation) }
+        }
+        td.cb-col-actions { (entry_actions(f, options, native_token)) }
     };
     // data-native-path-encoded 只在可操作路径出现 (None 时属性整个省略);
     // data-kind (dir|file) 恒携带 — JS 的 PDF 判定是 kind + 后缀双条件
@@ -698,92 +1065,223 @@ fn entry_row(
     }
 }
 
-/// 行尾 action 簇 (仅 actionable 行): 预览 / 新 tab (target=_blank rel=noopener) /
-/// 下载 (?download=1, 仅文件 — 目录忽略 download 模式) / native-open (仅 token
-/// 存在时). 只渲染于最后单元格内; action 不携带显示规则 (响应模式语义不变).
-fn entry_actions(f: &FileMeta, native_token: Option<&str>) -> Markup {
+/// 行/网格条目菜单 (真实链接与按钮; JS 只增强为弹层/底部菜单):
+/// 预览 / 在书桌中打开 / 所在目录 / 新 tab / 下载 / 本机打开.
+/// display-only 行 (无 encoded) 不渲染任何 action 控件.
+fn entry_actions(f: &FileMeta, options: ListingOptions, native_token: Option<&str>) -> Markup {
     let Some(encoded) = f.browser_path_encoded() else {
         return html! {};
     };
     let label = entry_label_text(f);
+    let href_full = format!("/{encoded}?{}", listing_query(options));
+    let is_pdf = !f.is_directory
+        && f.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    let eye_title = if is_pdf {
+        format!("在新标签打开 {label}")
+    } else {
+        format!("预览 {label}")
+    };
+    let eye_icon = if is_pdf {
+        html! { (u_icon_open()) }
+    } else {
+        html! { (u_icon_eye()) }
+    };
     html! {
         span.cb-row-actions {
-            button type="button" class="cb-action" data-cb-action="preview" title="预览" aria-label=(format!("预览 {label}")) { "◈" }
-            a href=(format!("/{encoded}")) target="_blank" rel="noopener" title="新 tab 打开" aria-label=(format!("新 tab 打开 {label}")) { "↗" }
-            @if !f.is_directory {
-                a href=(format!("/{encoded}?download=1")) title="下载" aria-label=(format!("下载 {label}")) { "⤓" }
+            button type="button" class="cb-icon-btn cb-row-eye" data-cb-action="preview"
+                title=(eye_title) aria-label=(eye_title) data-cb-tip=(eye_title) {
+                (eye_icon)
             }
-            @if native_token.is_some() {
-                button type="button" class="cb-action" data-cb-action="native" title="本机打开" aria-label=(format!("本机打开 {label}")) { "▣" }
-            }
-        }
-    }
-}
-
-/// 网格视图: 与表格同一 entry 数据 (data-browser-entry / kind / encoded / label);
-/// 图片用 lazy img + 精确 raw URL (无模式 query), 非图片/目录用扩展名 badge;
-/// 可操作 label 是原生 anchor (href 保留有效显示规则). 默认 hidden, 由 JS 切换
-/// (列表/网格都渲染). id 只出现在完整页 (fragment 可嵌入已有页面).
-fn entry_grid(files: &[FileMeta], options: ListingOptions, with_ids: bool) -> Markup {
-    html! {
-        section class="cb-view cb-view-grid" id=[with_ids.then_some("cb-view-grid")] hidden {
-            div.cb-grid {
-                @for f in files {
-                    (grid_item(f, options))
+            details.cb-item-menu {
+                summary class="cb-icon-btn cb-row-more" aria-label=(format!("{label} 的操作"))
+                    title="更多操作" {
+                    (icon_dots("cb-ui-icon"))
+                }
+                div class="cb-menu-panel cb-item-menu-panel" role="menu"
+                    aria-label=(format!("{label} 的操作")) {
+                    div.cb-menu-head {
+                        bdi dir="auto" { (label) }
+                        small { (entry_type_label(f)) " · " (f.human_size()) }
+                    }
+                    hr {}
+                    button type="button" class="cb-menu-item" data-cb-action="preview" {
+                        (u_icon_eye())
+                        span { "预览" }
+                        kbd { "P" }
+                    }
+                    @if f.is_directory {
+                        @if let Some(href) = f.href().map(|href| format!("{href}?{}", listing_query(options))) {
+                            a class="cb-menu-item" href=(href) {
+                                (ui_icon(G_FOLDER, "cb-ui-icon"))
+                                span { "进入文件夹" }
+                            }
+                        }
+                    } @else {
+                        button type="button" class="cb-menu-item" data-cb-action="desk" {
+                            (u_icon_desk())
+                            span { "在书桌中打开" }
+                        }
+                    }
+                    button type="button" class="cb-menu-item" data-cb-action="locate" {
+                        (u_icon_cross())
+                        span { "所在目录" }
+                    }
+                    hr {}
+                    a class="cb-menu-item" href=(href_full) target="_blank" rel="noopener" {
+                        (u_icon_open())
+                        span { "新标签打开" }
+                    }
+                    @if !f.is_directory {
+                        a class="cb-menu-item" href=(format!("/{encoded}?download=1")) {
+                            (u_icon_download())
+                            span { "下载原文件" }
+                        }
+                    }
+                    @if native_token.is_some() {
+                        button type="button" class="cb-menu-item" data-cb-action="native" {
+                            (ui_icon(G_FILE_FRAME, "cb-ui-icon"))
+                            span { "本机打开" }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-fn grid_item(f: &FileMeta, options: ListingOptions) -> Markup {
-    let label = entry_label_text(f);
-    let encoded = f.browser_path_encoded();
-    let kind = if f.is_directory { "dir" } else { "file" };
-    let img_src = is_image_entry(f).then(|| f.href()).flatten();
-    let name_href = f
-        .href()
-        .map(|href| format!("{href}?{}", listing_query(options)));
-    let body = html! {
-        @if let Some(src) = img_src {
-            div.cb-grid-thumb { img loading="lazy" decoding="async" src=(src) alt=""; }
-        } @else {
-            (grid_badge(f))
-        }
-        div.cb-grid-label {
-            @if let Some(href) = name_href {
-                a href=(href) { (entry_label(f)) }
-            } @else {
-                (entry_label(f))
-                span.cb-non-utf8 { "非 UTF-8 名称（仅显示）" }
-            }
-        }
-        div.cb-grid-size { (f.human_size()) }
-    };
+/// 网格视图: 文件夹入口与文件卡片分开两组; 与表格同一 entry 数据
+/// (data-browser-entry / kind / encoded / label); 图片用 lazy img + 精确 raw
+/// URL (无模式 query), 其他文件用同系纸张图标+后缀, 目录用文件夹图标;
+/// 可操作 label 是原生 anchor (href 保留有效显示规则). 默认 hidden, 由 JS
+/// 切换 (列表/网格都渲染). id 只出现在完整页 (fragment 可嵌入已有页面).
+fn entry_grid(
+    files: &[FileMeta],
+    options: ListingOptions,
+    with_ids: bool,
+    native_token: Option<&str>,
+    is_search: bool,
+) -> Markup {
+    let folders: Vec<&FileMeta> = files.iter().filter(|f| f.is_directory).collect();
+    let docs: Vec<&FileMeta> = files.iter().filter(|f| !f.is_directory).collect();
     html! {
-        div class="cb-grid-item" data-browser-entry data-kind=(kind)
-            data-native-path-encoded=[encoded.as_deref()] title=(label) aria-label=(label) {
-            (body)
+        section class="cb-view cb-view-grid" id=[with_ids.then_some("cb-view-grid")] hidden {
+            @if !folders.is_empty() {
+                div.cb-group-label { "文件夹" span.cb-group-count { (folders.len()) } }
+                div class="cb-shelf cb-shelf-folders" {
+                    @for f in &folders {
+                        (grid_item(f, options, native_token, is_search))
+                    }
+                }
+            }
+            @if !docs.is_empty() {
+                div.cb-group-label { "文件" span.cb-group-count { (docs.len()) } }
+                div class="cb-shelf cb-shelf-files" {
+                    @for f in &docs {
+                        (grid_item(f, options, native_token, is_search))
+                    }
+                }
+            }
+            @if files.is_empty() {
+                p.cb-empty { "这个目录是空的" }
+            }
         }
     }
 }
 
-/// 网格 badge: 目录 "DIR"; 文件显示扩展名 (显示 codec), 无扩展名 "FILE".
-fn grid_badge(f: &FileMeta) -> Markup {
-    if f.is_directory {
-        return html! { div.cb-grid-badge { "DIR" } };
-    }
-    let ext = f
-        .relative_to_root
-        .extension()
-        .map(escape_os_name)
-        .unwrap_or_default();
-    let text = if ext.is_empty() {
-        "FILE".to_string()
+/// 网格卡片: 文件夹入口 (横排条目) 或文件卡片 (图片缩略图/纸张图标 + 名称 + 元信息 + 操作).
+fn grid_item(
+    f: &FileMeta,
+    options: ListingOptions,
+    native_token: Option<&str>,
+    is_search: bool,
+) -> Markup {
+    let label = entry_label_text(f);
+    let encoded = f.browser_path_encoded();
+    let kind = if f.is_directory { "dir" } else { "file" };
+    let tone = entry_tone(f);
+    let name_href = f
+        .href()
+        .map(|href| format!("{href}?{}", listing_query(options)));
+    let img_src = is_image_entry(f).then(|| f.href()).flatten();
+    let is_pdf = !f.is_directory
+        && f.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    let body = if f.is_directory {
+        html! {
+            div.cb-folder-tile {
+                (entry_symbol(f))
+                div.cb-caption {
+                    @if let Some(href) = name_href {
+                        a class="cb-title" href=(href) { (entry_name_markup(f)) }
+                    } @else {
+                        span.cb-title {
+                            (entry_name_markup(f))
+                            span.cb-non-utf8 { "非 UTF-8 名称（仅显示）" }
+                        }
+                    }
+                    @if is_search {
+                        span.cb-result-path { (search_parent_markup(f)) }
+                    }
+                    div.cb-meta {
+                        span { (entry_type_label(f)) }
+                        span.cb-tiledate { "· " (compact_time(format_time(f.last_modified_time))) }
+                    }
+                }
+                div.cb-tile-actions { (entry_actions(f, options, native_token)) }
+            }
+        }
     } else {
-        ext
+        let picture = if let Some(src) = &img_src {
+            html! { img class="cb-photo" loading="lazy" decoding="async" src=(src) alt="" {} }
+        } else {
+            entry_paper_icon(f)
+        };
+        let aria_pic = if !f.is_directory && is_pdf {
+            format!("在新标签打开 {label}")
+        } else {
+            format!("预览 {label}")
+        };
+        html! {
+            @if encoded.is_some() {
+                button type="button" class="cb-picture" data-cb-action="preview"
+                    aria-label=(aria_pic) title=(aria_pic) {
+                    (picture)
+                }
+            } @else {
+                div.cb-picture { (picture) }
+            }
+            div.cb-tile-bottom {
+                div.cb-caption {
+                    @if let Some(href) = name_href {
+                        a class="cb-title" href=(href) { (entry_name_markup(f)) }
+                    } @else {
+                        span.cb-title {
+                            (entry_name_markup(f))
+                            span.cb-non-utf8 { "非 UTF-8 名称（仅显示）" }
+                        }
+                    }
+                    @if is_search {
+                        span.cb-result-path { (search_parent_markup(f)) }
+                    }
+                    div.cb-meta {
+                        span { (f.human_size()) }
+                        span.cb-tiledate { "· " (compact_time(format_time(f.last_modified_time))) }
+                    }
+                }
+                div.cb-tile-actions { (entry_actions(f, options, native_token)) }
+            }
+        }
     };
-    html! { div.cb-grid-badge { (text) } }
+    html! {
+        div class=(format!("cb-grid-item cb-tone-{tone}{}", if f.is_directory { " cb-grid-folder" } else { "" }))
+            data-browser-entry data-kind=(kind)
+            data-native-path-encoded=[encoded.as_deref()] title=(label) aria-label=(label) {
+            (body)
+        }
+    }
 }
 
 /// 位置单元格 (搜索表): 父目录整条路径 UTF-8 时渲染链接 (顶层条目 -> "/"),
@@ -813,8 +1311,8 @@ fn path_label_markup(path: &Path) -> Markup {
     }
 }
 
-/// 行内文件名的 bdi 标记: 从 identity (relative_to_root) 取原始 basename,
-/// 经显示 codec 转义并隔离方向性, 路径分隔符保持在 bdi 之外.
+/// 行内文件名的 bdi 标记 (目录 fragment/迷你列表沿用完整 label): 从 identity
+/// (relative_to_root) 取原始 basename, 经显示 codec 转义并隔离方向性.
 fn entry_label(f: &FileMeta) -> Markup {
     display_segment(
         f.relative_to_root
@@ -835,7 +1333,7 @@ fn entry_label_text(f: &FileMeta) -> String {
 
 /// 网格缩略图判定: 仅图片扩展名 (png jpg jpeg gif webp svg avif ico,
 /// 大小写不敏感, 集合与 routes::media_kind_for_path 的 image 分支一致).
-/// 目录与非图片一律走扩展名 badge.
+/// 目录与非图片一律走纸张图标/文件夹入口.
 fn is_image_entry(f: &FileMeta) -> bool {
     if f.is_directory {
         return false;
@@ -850,7 +1348,7 @@ fn is_image_entry(f: &FileMeta) -> bool {
     )
 }
 
-/// 表头: 每列一个排序链接 (完整 `?sort=…&hidden=…` query), 当前列带 ▲/▼ 箭头
+/// 表头: 每列一个排序链接 (完整 `?sort=…&hidden=…` query), 当前列带箭头
 /// 与 aria-sort, 再次点击切换方向; 链接与工具区排序入口共用同一状态流程.
 fn table_header(sort_by: SortBy, options: ListingOptions, q: Option<&str>) -> Markup {
     html! {
@@ -862,18 +1360,79 @@ fn table_header(sort_by: SortBy, options: ListingOptions, q: Option<&str>) -> Ma
                     SortOrder::Asc
                 };
                 @let active = column == sort_by.column;
-                th aria-sort=[active.then_some(match sort_by.order {
-                    SortOrder::Asc => "ascending",
-                    SortOrder::Desc => "descending",
-                })] {
+                @let extra = matches!(column, SortColumn::LastAccess | SortColumn::Creation);
+                th class=[extra.then_some("cb-extra")]
+                    aria-sort=[active.then_some(match sort_by.order {
+                        SortOrder::Asc => "ascending",
+                        SortOrder::Desc => "descending",
+                    })] {
                     a href=(sort_href(q, options, SortBy { column, order: next_order }))
                         data-cb-sort=(format!("{column}:{next_order}")) {
-                        (format!("{column}{}", if active { sort_order_arrow(sort_by.order) } else { "" }))
+                        (format!("{}{}", sort_column_label(column), if active { format!(" {}", sort_order_arrow(sort_by.order)) } else { String::new() }))
                     }
                 }
             }
+            th class="cb-col-actions" { span.cb-visually-hidden { "操作" } }
         }
     }
+}
+
+fn icon(glyph: Markup) -> Markup {
+    html! {
+        svg class="cb-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"
+            focusable="false" fill="none" stroke="currentColor" stroke-width="1.5"
+            stroke-linecap="round" stroke-linejoin="round" {
+            (glyph)
+        }
+    }
+}
+
+fn icon_desk() -> Markup {
+    icon(html! {
+        rect x="1.5" y="2.5" width="13" height="11" {}
+        path d="M6 2.5v11" {}
+    })
+}
+
+fn icon_parent() -> Markup {
+    icon(html! {
+        path d="M8 13.5V3" {}
+        path d="M4 7l4-4 4 4" {}
+    })
+}
+
+/// 文件搜索 (阅读导航次级入口): 放大镜.
+fn icon_search() -> Markup {
+    icon(html! {
+        circle cx="7" cy="7" r="4.5" {}
+        path d="M10.5 10.5 14 14" {}
+    })
+}
+
+/// 下载原文件: 下箭头 + 落点基线.
+fn icon_download() -> Markup {
+    icon(html! {
+        path d="M8 2.5v7" {}
+        path d="M5 6.5 8 9.5l3-3" {}
+        path d="M3 13.5h10" {}
+    })
+}
+
+/// 复制链接: 两个叠放方框.
+fn icon_copy() -> Markup {
+    icon(html! {
+        rect x="5.5" y="2.5" width="8" height="8" {}
+        path d="M10.5 10.5v3h-8v-8h3" {}
+    })
+}
+
+/// 窄屏"更多": 三点.
+fn icon_more() -> Markup {
+    icon(html! {
+        circle cx="3.5" cy="8" r="1.1" fill="currentColor" stroke="none" {}
+        circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" {}
+        circle cx="12.5" cy="8" r="1.1" fill="currentColor" stroke="none" {}
+    })
 }
 
 /// 文档内容片段: 恰好一个外层 `<div class="cb-doc">…</div>`, 无 doctype/head/style.
@@ -1465,7 +2024,11 @@ mod tests {
         )
         .into_string();
         assert!(
-            page.contains("<bdi dir=\"auto\">\\xFFbad.txt</bdi>"),
+            page.contains("<bdi class=\"cb-name-stem\" dir=\"auto\">\\xFFbad</bdi>"),
+            "page: {page}"
+        );
+        assert!(
+            page.contains("<bdi class=\"cb-name-suffix\" dir=\"auto\">.txt</bdi>"),
             "page: {page}"
         );
         assert!(page.contains("非 UTF-8 名称（仅显示）"), "page: {page}");
@@ -1522,7 +2085,11 @@ mod tests {
         )
         .into_string();
         assert!(
-            page.contains("<bdi dir=\"auto\">\\xFFleaf.txt</bdi>"),
+            page.contains("<bdi class=\"cb-name-stem\" dir=\"auto\">\\xFFleaf</bdi>"),
+            "page: {page}"
+        );
+        assert!(
+            page.contains("<bdi class=\"cb-name-suffix\" dir=\"auto\">.txt</bdi>"),
             "page: {page}"
         );
         assert!(
@@ -1556,7 +2123,9 @@ mod tests {
             "page: {page}"
         );
         assert!(
-            page.contains(r#"<a href="/a!b$c(d)e*f.txt?sort=Size:Desc&amp;hidden=1">"#),
+            page.contains(
+                r#"<a class="cb-title" href="/a!b$c(d)e*f.txt?sort=Size:Desc&amp;hidden=1">"#
+            ),
             "page: {page}"
         );
         // 表头快捷入口保留同一 hidden 并携带 data-cb-sort.
@@ -1653,5 +2222,134 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// 统一浏览壳: 顶栏品牌/路径/三视图/搜索/刷新/更多, 样式顺序 doc→katex→theme,
+    /// 不再加载 Materialize; 列表保留表头与拆分名/类型/额外时间列, 每行菜单把
+    /// 预览/书桌/定位/新标签/下载/本机打开放进原生 details.
+    #[test]
+    fn unified_browse_shell_has_topbar_split_names_and_item_menus() {
+        let options = ListingOptions::default();
+        let files = vec![
+            meta(PathBuf::from("adir"), true),
+            meta(PathBuf::from("a.md"), false),
+            meta(PathBuf::from("img.png"), false),
+        ];
+        let page = dir_page(
+            Path::new("/srv"),
+            Path::new("/srv"),
+            &files,
+            options,
+            Some("native-token"),
+        )
+        .into_string();
+        assert!(page.contains(r#"class="cb-topbar""#), "{page}");
+        assert!(page.contains(r#"class="cb-brand""#), "{page}");
+        assert!(page.contains(r#"class="cb-path""#), "{page}");
+        assert!(page.contains(r#"data-cb-view="desk""#), "{page}");
+        assert!(page.contains(r#"data-cb-view="list""#), "{page}");
+        assert!(page.contains(r#"data-cb-view="grid""#), "{page}");
+        assert!(page.contains(r#"id="cb-search-q""#), "{page}");
+        assert!(page.contains("cb-refresh"), "{page}");
+        assert!(page.contains(r#"class="cb-more""#), "{page}");
+        assert!(page.contains(r#"data-cb-hidden-toggle"#), "{page}");
+        assert!(
+            page.contains(r#"data-cb-compact-toggle"#)
+                && page.contains(r#"data-cb-extra-cols-toggle"#),
+            "{page}"
+        );
+        let doc_pos = page.find("/chapbook-doc.css").expect("doc css");
+        let katex_pos = page.find("/katex.min.css").expect("katex css");
+        let theme_pos = page.find("/chapbook-theme.css").expect("theme css");
+        assert!(doc_pos < katex_pos && katex_pos < theme_pos, "{page}");
+        assert!(!page.contains("materialize.min"), "{page}");
+        // 列表行: 表头 + 名称拆分 + 类型/额外时间单元格 + eyes/menu.
+        assert!(page.contains(r#"<thead>"#), "{page}");
+        assert!(page.contains(r#"class="cb-name-stem""#), "{page}");
+        assert!(page.contains(r#"class="cb-name-suffix""#), "{page}");
+        assert!(page.contains(r#"class="cb-extra""#), "{page}");
+        assert!(page.contains("cb-row-eye"), "{page}");
+        assert!(page.contains(r#"class="cb-item-menu""#), "{page}");
+        assert!(page.contains(r#"data-cb-action="preview""#), "{page}");
+        assert!(page.contains(r#"data-cb-action="native""#), "{page}");
+        assert!(page.contains(r#"target="_blank""#), "{page}");
+        assert!(page.contains("download=1"), "{page}");
+        assert!(
+            page.contains("本机打开") && page.contains("在书桌中打开"),
+            "{page}"
+        );
+        assert!(page.contains(">Markdown</td>"), "{page}");
+        assert!(!page.contains(">../</a>"), "{page}");
+        // 网格: 文件夹货架与文件货架分开, 图片走真实缩略图, 文件走纸面图标.
+        assert!(
+            page.contains(r#"class="cb-shelf cb-shelf-folders""#),
+            "{page}"
+        );
+        assert!(
+            page.contains(r#"class="cb-shelf cb-shelf-files""#),
+            "{page}"
+        );
+        assert!(page.contains(r#"class="cb-folder-tile""#), "{page}");
+        assert!(page.contains(r#"class="cb-papericon""#), "{page}");
+        assert!(page.contains(r#"class="cb-photo""#), "{page}");
+        // 两种视图都渲染, 初始只有列表可见 (网格 hidden).
+        assert!(
+            page.contains(r#"class="cb-view cb-view-grid" id="cb-view-grid" hidden>"#),
+            "{page}"
+        );
+        // 预览面板独立于视图, 默认 hidden; 工具区排序 details 保留 12 个方向链接.
+        assert!(
+            page.contains(r#"<aside class="cb-preview" id="cb-preview" hidden"#),
+            "{page}"
+        );
+        let sort_start = page.find(r#"<details class="cb-sort""#).expect("sort menu");
+        let sort_end = sort_start
+            + page[sort_start..]
+                .find("</details>")
+                .expect("sort menu end");
+        assert_eq!(
+            page[sort_start..sort_end]
+                .matches(r#"data-cb-sort=""#)
+                .count(),
+            12,
+            "{page}"
+        );
+    }
+
+    /// 搜索页复用统一顶栏与列表/网格, 列表有位置列, 网格卡片有结果路径;
+    /// 搜索不渲染额外访问/创建时间列, 也不渲染书桌壳.
+    #[test]
+    fn search_page_has_location_column_and_result_path() {
+        let options = ListingOptions::default();
+        let result = SearchResult {
+            entries: vec![meta(PathBuf::from("adir/leaf.md"), false)],
+            truncated: false,
+        };
+        let page = search_page(
+            Path::new("/srv"),
+            "leaf",
+            &result,
+            options,
+            Some("native-token"),
+        )
+        .into_string();
+        assert!(page.contains(r#"class="cb-topbar""#), "{page}");
+        assert!(page.contains(r#"id="cb-search-q""#), "{page}");
+        assert!(page.contains(r#"data-cb-view="list""#), "{page}");
+        assert!(page.contains(r#"data-cb-view="grid""#), "{page}");
+        assert!(!page.contains(r#"data-cb-view="desk""#), "{page}");
+        assert!(
+            page.contains(r#"class="cb-table cb-table-search""#),
+            "{page}"
+        );
+        assert!(page.contains("位置"), "{page}");
+        assert!(
+            page.contains(r#"href="/adir?sort=Name:Asc&amp;hidden=0""#),
+            "{page}"
+        );
+        assert!(page.contains(r#"class="cb-result-path""#), "{page}");
+        assert!(!page.contains(r#"class="cb-extra""#), "{page}");
+        assert!(page.contains(r#"id="cb-view-grid""#), "{page}");
+        assert!(page.contains(r#"data-cb-action="native""#), "{page}");
     }
 }

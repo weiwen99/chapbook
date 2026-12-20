@@ -1,6 +1,7 @@
 /* 共享阅读增强，保留服务端的标题锚点、TOC、代码和公式节点。 */
-function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, actionUrl }) {
+function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, actionUrl, barSlot }) {
   const full = scroller === window;
+  const externalBar = !!barSlot;
   const key = 'cb-reading:' + path;
   const body = doc.querySelector('.cb-doc-content') || doc;
   const main = body.querySelector(':scope > main') || body;
@@ -100,7 +101,12 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
     stack.push(item);
     sections.push(item);
   }
-  doc.prepend(bar);
+  if (externalBar) {
+    bar.classList.add('paper-bar-external');
+    barSlot.replaceChildren(bar);
+  } else {
+    doc.prepend(bar);
+  }
   level.hidden = !sections.length;
   for (const depth of new Set(sections.map(s => s.depth))) {
     level.add(new Option('展开至 ' + depth + ' 级', String(depth)));
@@ -159,10 +165,19 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
   }
 
   // 工具条与纸面内容盒等宽，且高度固定。正文换行不会再次触发尺寸观察。
+  // 宿主工具栏承载时 (预览/书桌) 量的是纸面内容盒宽度，独立阅读仍量纸面工具条。
   const width = settings.querySelector('[name=width]');
   let lastWidth, scrollAnchor;
+  function measureBar() {
+    if (!externalBar) return bar.getBoundingClientRect().width;
+    const rect = doc.getBoundingClientRect();
+    const style = getComputedStyle(doc);
+    const padLeft = parseFloat(style.paddingLeft) || 0;
+    const padRight = parseFloat(style.paddingRight) || 0;
+    return Math.max(0, rect.width - padLeft - padRight);
+  }
   function layout(anchor) {
-    lastWidth = bar.getBoundingClientRect().width;
+    lastWidth = measureBar();
     const style = getComputedStyle(doc);
     const limit = parseFloat(width.value) || 80 * parseFloat(style.fontSize);
     const side = toc && lastWidth >= limit + parseFloat(style.getPropertyValue('--paper-toc-space'));
@@ -189,12 +204,12 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
     return null;
   }
   function resize() {
-    const available = bar.getBoundingClientRect().width;
+    const available = measureBar();
     if (available && available !== lastWidth) layout(scrollAnchor);
   }
   layout();
   const observer = window.ResizeObserver && new ResizeObserver(resize);
-  if (observer) observer.observe(bar);
+  if (observer) observer.observe(externalBar ? doc : bar);
   else window.addEventListener('resize', resize);
 
   const offsetKey = 'cb-offset:' + path;
@@ -211,7 +226,7 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
     }
   }
   function moved() {
-    if (bar.getBoundingClientRect().width === lastWidth) scrollAnchor = readingAnchor();
+    if (measureBar() === lastWidth) scrollAnchor = readingAnchor();
     clearTimeout(timer);
     timer = setTimeout(saveOffset, 150);
   }
@@ -226,5 +241,6 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
     observer?.disconnect();
     if (!observer) window.removeEventListener('resize', resize);
     scroller.removeEventListener('scroll', moved);
+    if (externalBar) bar.remove();
   };
 }

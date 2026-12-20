@@ -261,173 +261,8 @@ html:has(> body.cb-doc-page > .cb-reading-nav) {
   }
 }
 
-/* ---------- 统一顶部工具区 (目录/搜索完整页; 阅读页经惰性 template 克隆) ----------
- * 唯一 toolbar: 左搜索表单, 右列表/网格图标组 + 隐藏项开关 + 排序入口.
- * 样式只放本文件: 浏览器页 link 本文件, 阅读页随 DOC_STYLE 内嵌 — 不复制第二套
- * 图标组/提示样式 (独立阅读页的导航见下方"独立阅读页导航"节: 控件集与语义不同).
- * 图标是自包含 SVG (无外部字体/CDN), 颜色继承主题变量与 currentColor;
- * hover 与键盘焦点提示由 data-cb-tip + ::after 呈现 (title 不会在焦点时出现).
- * 窄屏整组换行, 视图图标组自身永不拆行. */
-.cb-topbar {
-  position: relative;
-  z-index: 50; /* 排序菜单与提示盖过预览/抽屉, 工具区仍处于正常文档流 */
-  background-color: var(--cb-bg);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.625em;
-  padding: 0.3em 0;
-  font-size: 12.8px;
-}
-.cb-topbar .cb-search {
-  flex: 1 1 20em;
-  max-width: 40em;
-  min-width: 0;
-}
-.cb-topbar .cb-search input[type="search"] {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 0.35em 0.5em;
-  border: 1px solid var(--cb-border);
-  border-radius: 0.45em;
-  background-color: var(--cb-bg);
-  color: var(--cb-text);
-  font-size: 1em;
-}
-.cb-topbar .cb-search input[type="search"]::placeholder {
-  color: var(--cb-muted);
-}
-/* 右侧图标组: margin-left auto 推到行尾; 整组是一个 flex item, 换行时不拆散 */
-.cb-view-group {
-  display: flex;
-  flex: none;
-  gap: 0.25em;
-  margin-left: auto;
-}
-.cb-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: 2em;
-  height: 2em;
-  padding: 0;
-  border: 1px solid var(--cb-border);
-  border-radius: 0.45em;
-  background-color: var(--cb-bg);
-  color: var(--cb-text);
-  text-decoration: none;
-  cursor: pointer;
-}
-.cb-icon {
-  display: block;
-  width: 1.25em;
-  height: 1.25em;
-}
-.cb-icon-btn:hover {
-  border-color: var(--cb-accent);
-  color: var(--cb-accent);
-  text-decoration: none;
-}
-/* 选中态 (视图/隐藏项当前生效) 与禁用态 (无 JS 不可用的网格) */
-.cb-icon-btn[aria-pressed="true"] {
-  background-color: var(--cb-hover);
-  border-color: var(--cb-accent);
-  color: var(--cb-accent);
-}
-.cb-icon-btn[aria-disabled="true"] {
-  opacity: 0.45;
-  cursor: default;
-}
-.cb-icon-btn[aria-disabled="true"]:hover {
-  border-color: var(--cb-border);
-  color: var(--cb-text);
-}
-/* 排序入口: 原生 details/summary — 无 JS 可打开并用查询链接选择方向 */
-.cb-sort {
-  position: relative;
-  flex: none;
-}
-.cb-sort > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35em;
-  box-sizing: border-box;
-  height: 2em;
-  padding: 0 0.6em;
-  border: 1px solid var(--cb-border);
-  border-radius: 0.45em;
-  background-color: var(--cb-bg);
-  color: var(--cb-text);
-  font-size: 1em;
-  white-space: nowrap;
-  list-style: none;
-  cursor: pointer;
-}
-.cb-sort > summary::-webkit-details-marker {
-  display: none;
-}
-.cb-sort > summary:hover,
-.cb-sort[open] > summary {
-  border-color: var(--cb-accent);
-  color: var(--cb-accent);
-}
-.cb-sort-state {
-  color: var(--cb-muted);
-  font-size: 0.86em;
-}
-.cb-sort[open] .cb-sort-state {
-  color: inherit;
-}
-.cb-sort[aria-disabled="true"] > summary {
-  opacity: 0.45;
-  cursor: default;
-}
-.cb-sort[aria-disabled="true"] > summary:hover {
-  border-color: var(--cb-border);
-  color: var(--cb-text);
-}
-.cb-sort-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 30;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(7em, 1fr));
-  gap: 2px;
-  max-width: calc(100vw - 2rem);
-  padding: 6px;
-  border: 1px solid var(--cb-border);
-  border-radius: 0.45em;
-  background-color: var(--cb-bg);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
-}
-.cb-sort-menu a {
-  display: block;
-  padding: 0.3em 0.5em;
-  border-radius: 0.35em;
-  color: var(--cb-text);
-  font-size: 1em;
-  white-space: nowrap;
-  text-decoration: none;
-}
-.cb-sort-menu a:hover {
-  background-color: var(--cb-hover);
-  color: var(--cb-accent);
-  text-decoration: none;
-}
-/* 当前排序对: 视觉高亮 + aria-current (亮/暗主题同一变量) */
-.cb-sort-menu a[aria-current="true"] {
-  background-color: var(--cb-hover);
-  color: var(--cb-accent);
-  font-weight: 600;
-}
-/* hover/键盘焦点含义提示: data-cb-tip 由 CSS 呈现, 焦点也能看到 (阅读导航同源) */
-.cb-topbar [data-cb-tip],
-.cb-reading-nav [data-cb-tip] {
-  position: relative;
-}
-.cb-topbar [data-cb-tip]::after,
+/* 阅读导航提示 (独立阅读页; 浏览页顶栏样式在 chapbook-theme.css) */
+.cb-reading-nav [data-cb-tip] { position: relative; }
 .cb-reading-nav [data-cb-tip]::after {
   content: attr(data-cb-tip);
   position: absolute;
@@ -446,46 +281,16 @@ html:has(> body.cb-doc-page > .cb-reading-nav) {
   visibility: hidden;
   pointer-events: none;
 }
-.cb-topbar [data-cb-tip]:hover::after,
-.cb-topbar [data-cb-tip]:focus-visible::after,
 .cb-reading-nav [data-cb-tip]:hover::after,
-.cb-reading-nav [data-cb-tip]:focus-visible::after {
-  opacity: 1;
-  visibility: visible;
-}
-/* 排序面板展开时不再显示 summary 的提示 (两者同一位次, 提示会盖住菜单顶部) */
-.cb-sort[open] > summary[data-cb-tip]::after,
+.cb-reading-nav [data-cb-tip]:focus-visible::after { opacity: 1; visibility: visible; }
 .cb-reading-search[open] > summary[data-cb-tip]::after,
-.cb-reading-more[open] > summary[data-cb-tip]::after {
-  display: none;
-}
-/* 键盘焦点: 高对比 outline 体系 (输入框用 :focus, 输入即焦点) */
-.cb-topbar .cb-icon-btn:focus-visible,
-.cb-topbar .cb-sort > summary:focus-visible,
-.cb-topbar .cb-sort-menu a:focus-visible,
+.cb-reading-more[open] > summary[data-cb-tip]::after { display: none; }
 .cb-reading-nav .cb-reading-action:focus-visible,
 .cb-reading-nav .cb-reading-crumbs > a:focus-visible,
 .cb-reading-nav .cb-reading-path-more > summary:focus-visible,
 .cb-reading-nav .cb-reading-copy-input:focus-visible {
   outline: 2px solid var(--cb-accent);
   outline-offset: 2px;
-}
-.cb-topbar .cb-search input[type="search"]:focus {
-  outline: 2px solid var(--cb-accent);
-  outline-offset: 0;
-  border-color: transparent;
-}
-
-/* 工具区换行后, 以整条 header 而非左侧控件锚定菜单/提示, 避免裁出窄屏. */
-@media (width < 40rem) {
-  .cb-topbar .cb-sort,
-  .cb-topbar [data-cb-tip] {
-    position: static;
-  }
-  .cb-topbar .cb-sort-menu,
-  .cb-topbar [data-cb-tip]::after {
-    right: 8px;
-  }
 }
 
 /* ---------- 独立阅读页导航 (阅读表面专用, Q1–Q13) ----------

@@ -4,7 +4,7 @@
 
 ## 项目简介
 
-**chapbook**（简称 **CB**）是一个轻量静态文件服务器，二进制名同为 `chapbook`。功能：目录列表（Materialize UI、可排序）、
+**chapbook**（简称 **CB**）是一个轻量静态文件服务器，二进制名同为 `chapbook`。功能：目录与搜索浏览（统一顶栏；书桌/列表/网格；按需预览）、
 静态文件服务（Range 请求）、`.md` 经 comrak、`.org` 经 orgize、Office/CSV 文档经 anydoc、EPUB/FB2/CBZ
 经私有 books Module、源代码文件经 syntect 渲染（零运行时外部依赖）。
 
@@ -70,7 +70,8 @@ src/
   books/       # EPUB Document / FB2 XML / CBZ 图片页；共享受控 HTML、编码与资源限额（私有）
   routes.rs    # axum 路由、ResponseMode、fragment/search/native-open 与安全响应出口
   assets.rs    # include_str! 内嵌前端资源
-assets/        # materialize.min.css / materialize.min.js（v2.3.3 社区分支）+ chapbook-theme.css（目录页主题）
+assets/        # materialize.min.css / materialize.min.js（v2.3.3 社区分支，仅保留旧资源 URL 兼容，浏览页面不加载）
+               # + chapbook-theme.css（统一浏览壳、列表/网格、预览与移动端主题）
                # + chapbook-browser.js（浏览、共享规则/偏好、历史快照、预览面板渐进增强，无构建步骤）
                # + chapbook-desk.js / .css（单层书桌）、chapbook-paper.js（共享阅读工具）
                # + chapbook-doc.css（`.cb-doc` 内容 + `.cb-doc-page` 页面双作用域）
@@ -97,10 +98,16 @@ tests/
    目录不按后缀分类；目录大小用 metadata.len()，不递归。完整目录、树 JSON、目录 fragment、
    搜索完整页/fragment 共用 `ListingOptions` 与比较器，不能让 JS 复制元信息排序。
    书桌用 `/__/tree?natural=1`，名称主键按数字段比较，可加 `group=0` 混排。仅 `natural=1` 启用，只有此时 `group=0` 才关闭六键分组。该响应附安全目录文本与条目修改时间/大小版本，版本只供刷新提示；目录读取失败返回 404，常规 `/__/tree` 请求仍返回空列表。
-4. 目录列表页结构：面包屑是当前位置的唯一可见路径；一级标题使用 `.cb-visually-hidden` 供辅助技术读取，
-   不再显示重复的 `Index of {dir}`；striped 表格的表头在 `<thead>` 中（放裸 `tr` 会被浏览器包进
-   隐式 tbody 而染上条纹）、表头排序箭头（▲/▼）、非根目录含 `../` 行（`colspan="6"`，
-   单 td 行的条纹背景只会染到单元格区域）。
+4. 目录与搜索完整页共用统一浏览壳：顶栏含品牌、路径面包屑（目录页带上级箭头 `data-cb-parent`）、
+   书桌/列表/网格视图组、跨目录搜索 `details.cb-finder`（`#cb-search-q`）、刷新与「更多」
+   `details.cb-more`；不再生成 `../` 行。样式顺序固定为 `chapbook-doc.css` → `katex.min.css` →
+   `chapbook-theme.css`，不加载 Materialize 资源。服务端同时渲染列表 `#cb-view-list`（`<table>`
+   带 `<thead>`、表头排序箭头与 `data-cb-sort`）与网格 `#cb-view-grid`（`hidden`），每行/卡片带
+   `data-browser-entry`、`data-kind` 与可选 `data-native-path-encoded`。列表常显名称（拆成
+   `.cb-name-stem`/`.cb-name-suffix`）、类型、大小、修改时间与 `.cb-extra` 访问/创建时间列；
+   每行有眼睛预览按钮与原生 `details.cb-item-menu`（预览、书桌/进入、定位、新标签、下载、本机打开）。
+   网格分 `.cb-shelf-folders` 与 `.cb-shelf-files`，图片走真实 `<img class="cb-photo">`，其余走
+   `.cb-papericon`。右侧 `aside#cb-preview` 默认 `hidden`，工具栏含回退、标题、纸面工具槽与动作区。
 5. `.md` 经 comrak 0.54 纯 Rust 渲染（GFM 扩展 + footnotes/description lists + smart 排版）；
    `.org` 经 orgize 0.9 纯 Rust 渲染（`Org::parse` 内存解析，不会失败、无子进程、无超时兜底）。
    两者都自建 TOC（`<nav id="TOC">`，与标题锚点由**同一 slug 函数** `render::slugify` 生成；
@@ -198,15 +205,22 @@ tests/
     `.pdf` 文件（按 `data-kind="file"` + 编码后缀 `.pdf` 双条件判定，目录名 `folder.pdf`
     不受影响）在列表、网格的预览与迷你列表点击一律 `window.open` 新 tab 交给浏览器原生查看器，
     不 SPA、不进预览面板；服务端对 PDF 的 200/206 响应省略 sandbox 保证查看器可渲染。书桌用原文件 URL 内嵌 PDF，另提供新标签入口。
-15. 浏览视图为书桌、列表、网格。目录默认书桌，文件栏只列一层；打开文件不改变目录，切换目录和刷新不重载正文。
+15. 浏览视图为书桌、列表、网格；目录默认书桌，文件栏只列一层，打开文件不改变目录，切换目录和刷新不重载正文。
     `tree` 仅是旧偏好或历史输入。按 [ADR 0004](docs/adr/0004-retire-tree-view.md) 在读取时转换，保留 `/__/tree` 目录 JSON。
-    列表、网格使用顶部图标和 hover/focus 提示，`v` 在两者间切换；目录与搜索页另有「书桌」按钮。
+    列表与网格不再永久双栏：默认单栏，眼睛/`P`/预览按钮按需在右侧打开 `#cb-preview`（桌面主区最宽 48%
+    且不超过 870px；≤760px 全屏覆盖并能返回原列表滚动位置与选中项）。列表与网格是同一批条目的两份 DOM：
+    选中/已打开状态只落在当前激活视图；选中（暖色）与已打开（墨绿 + pin）相互独立，重合优先已打开。
+    点击空白/方向键只移动选择，标题链接或 `Enter`/`o` 打开完整页，双击打开完整页；`v` 在列表/网格间原位切换，
+    不增历史；书桌与列表/网格之间走可信完整页交接，携带当前目录、选择、已打开文件与滚动，列表/网格恢复为预览。
+    搜索页复用同一顶栏与列表/网格（含结果位置列/卡片路径），不提供书桌布局；JS 追加回根目录书桌的可达操作。
+    列表常显名称/类型/大小/修改时间，额外访问/创建时间与紧凑密度只在主动切换时保存；筛选当前目录只在页内生效，
+    与跨目录搜索分开；`/` 优先聚焦当前筛选或搜索框。无 JS 使用真实列表链接/表单与 `<details>` 菜单。
     独立阅读页不属于浏览视图，使用独立吸顶导航，不显示浏览视图／隐藏／排序控件。
     “所在目录”沿用保存视图（默认书桌）与当前规则，仅定位可见文件，不打开预览、不改偏好。
     “在书桌中打开”记住书桌偏好，在父目录继续阅读当前文件，新增一个历史项，后退恢复独立阅读页及原阅读位置。
     冷进入显式 URL > 同源偏好 > 默认；有效历史快照在 reload/popstate/BFCache 时优先，
     恢复不回写偏好，用户控件只保存改变的字段。同位置控件 replace，实际导航 push；
-    URL 分享 q/sort/hidden/hash，不含布局，`view=1` 仍是响应模式。无 JS 使用真实列表链接/表单。
+    URL 分享 q/sort/hidden/hash，不含布局与密度/列偏好，`view=1` 仍是响应模式。
     旧规则下的过期请求不得改写当前内容。隐藏选中项不打开其他条目，排序和隐藏不重新转换打开的文档。
     native-open 仅完整目录/搜索的列表、网格持有 token。进入书桌清除能力，切回列表或网格时经完整可信页恢复；
     fragment、快照与存储永不传播 token。
@@ -277,9 +291,9 @@ tests/
 | rfd 0.17 + parking_lot 0.12（Windows 可选特性） | 原生文件夹选择框与跨线程通知 | 仅 `windows-launcher` 启用；与直接依赖共用 windows-sys 0.61，无脚本/外部 runtime |
 
 Materialize 前端资源来自 [materializecss/materialize](https://github.com/materializecss/materialize)
-社区维护分支（v2.3.3，MIT），升级时替换 `assets/` 下两个 materialize 文件即可，无构建步骤。
-视觉主题由 `assets/chapbook-theme.css` 覆盖（GitHub 色系，亮/暗自适应，与 org 渲染页同源）——v2.3.3 dist
-的链接色是无效的 `colorFunc(...)` 声明，浏览器会丢弃并回退到 UA 默认蓝紫色，必须保留该覆盖。
+社区维护分支（v2.3.3，MIT）。浏览页面自 ADR 0005 起不再加载这两个文件；资源与静态路由仅为旧 URL
+兼容保留，不再依赖其样式或组件。浏览与文档主题全部在 `assets/chapbook-theme.css`、`chapbook-desk.css`、
+`chapbook-doc.css` 中（GitHub 色系，亮/暗自适应，与 org 渲染页同源）。
 
 `assets/mermaid.min.js` 是 [mermaid-js/mermaid](https://github.com/mermaid-js/mermaid) v11.17.2（MIT）
 官方 dist 的 IIFE 单文件自包含构建（`mermaid.esm.min.mjs` 有 38 个懒加载 chunk，不可单文件嵌入，
@@ -303,6 +317,9 @@ Materialize 前端资源来自 [materializecss/materialize](https://github.com/m
 5. JS 增强的 Markdown / Org 正文默认 17px、1.9 行距、白纸宋体，正文宽度默认自适应（上限 80em），Aa 可选铺满或原有固定宽度。按阅读区余宽放右侧目录，不足时折为顶部「文档目录」。排版偏好共用，阅读位置和折叠按文档记忆。无脚本和其他文档仍沿用约 80% 字号与完整页 100rem 栏宽。
 6. 代码块为方角（无圆角）；语法高亮用 GitHub prettylights（亮）/ GitHub Dark（暗）双模式色板，
    选择器基于 syntect 输出的 scope atom 类名（`pre code span.keyword` 等），代码块背景色不变。
+7. 浏览壳采用统一顶栏与按需预览（[ADR 0005](docs/adr/0005-unified-browse-on-demand-preview.md)）：
+   列表/网格不强占分栏，条目菜单由服务端原生 `<details>` 提供，移动端底部菜单与全屏预览是同一语义的响应式形态；
+   预览沿用现有 fragment/安全边界，不为状态衔接绕开可信完整页。
 
 ## Agent skills
 

@@ -1,78 +1,136 @@
-/* 单层文件栏。目录与阅读各自拥有请求和提交点，目录刷新不接触正文。 */
+/* 单层书桌: 统一的顶栏 + 文件栏 + 阅读栏. 目录与阅读各自拥有请求和提交点,
+ * 刷新目录不触碰正文; 打开/移除/更新只影响阅读栏的当前文件。 */
 function installDesk(api) {
   const { state, readPref, writePref, parentEncodedPath, actionUrl, browseActionUrl } = api;
+  const svg = (cls, path) => `<svg class="${cls}" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
+  const G_DESK = 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M10 4v16M6 8h1m-1 4h1';
+  const G_LIST = 'M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11';
+  const G_GRID = 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z';
+  const G_SEARCH = 'M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM16 16l5 5';
+  const G_FILTER = 'M3 6h18M6 12h12m-9 6h6';
+  const G_REFRESH = 'M20 10a8 8 0 1 0-1 7m-4-7h5V5';
+  const G_UP = 'M12 20V4m-7 7 7-7 7 7';
+  const G_LEFT = 'M15 5l-7 7 7 7';
+  const G_FOLDER = 'M2 7q0-1 1-1h6l2.5 3H21q1 0 1 1v9q0 1-1 1H3q-1 0-1-1zM2 11h20';
+  const G_FILE = 'M4 2h10l6 6v14H4zM14 2v6h6';
+  const G_PDF = 'M7 17Q15 3 12 11T17 16Q11 14 7 17';
+  const G_IMG = 'M5 18l5-5 3 3 2-2 4 4 M8 9h1';
+  const G_CODE = 'M10 10l-3 3 3 3m4-6 3 3-3 3';
+  const G_TABLE = 'M4 11h16M4 16h16M10 11v10';
+  const G_TXT = 'M8 10h6m-6 4h8m-8 4h5';
+  const dots = (cls) => `<svg class="${cls}" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>`;
+
   const desk = document.createElement('div');
-  desk.className = 'cb-desk';
+  desk.className = 'cb-desk-shell';
   desk.innerHTML = `
-    <aside class="desk-files" aria-label="文件栏">
-      <div class="desk-bar">
-        <strong class="desk-brand">Chapbook</strong>
-        <button id="desk-new" hidden></button>
-        <button id="desk-refresh" title="刷新当前目录" aria-label="刷新当前目录">↻</button>
-        <button id="desk-more" aria-label="文件栏选项" aria-expanded="false">⋯</button>
+    <header class="cb-topbar">
+      <a class="cb-brand" id="desk-brand" href="/" aria-label="Chapbook 首页">
+        <span class="cb-brand-mark" aria-hidden="true"></span>
+        <span class="cb-brand-name">Chapbook</span>
+      </a>
+      <div class="cb-path">
+        <a class="cb-icon-btn cb-path-up" id="desk-up" data-cb-parent aria-label="上级目录" title="上级目录">${svg('cb-ui-icon', G_UP)}</a>
+        <nav class="cb-breadcrumb" id="desk-crumbs" aria-label="面包屑"></nav>
       </div>
-      <div class="desk-menu" hidden>
-        <div id="desk-settings">
-          <button id="desk-modes">新增文件的查看方式 <span></span> ›</button>
-          <button id="desk-clear">清除新增标记</button>
-          <button id="desk-hidden">显示隐藏项</button>
-          <form action="/__/search"><input type="search" name="q" aria-label="搜索所有目录" placeholder="搜索所有目录"><button>搜索</button></form>
-          <div class="desk-views">切换到 <button data-view="list">列表</button><button data-view="grid">网格</button></div>
+      <div class="cb-view-group" role="group" aria-label="浏览视图">
+        <button type="button" class="cb-view-btn cb-desk-link" data-cb-view="desk" data-view="desk" aria-pressed="true" aria-label="书桌视图" data-cb-tip="书桌视图">${svg('cb-ui-icon', G_DESK)}<span class="cb-view-label">书桌</span></button>
+        <button type="button" class="cb-view-btn" data-cb-view="list" data-view="list" aria-pressed="false" aria-label="列表视图" data-cb-tip="列表视图">${svg('cb-ui-icon', G_LIST)}<span class="cb-view-label">列表</span></button>
+        <button type="button" class="cb-view-btn" data-cb-view="grid" data-view="grid" aria-pressed="false" aria-label="网格视图" data-cb-tip="网格视图">${svg('cb-ui-icon', G_GRID)}<span class="cb-view-label">网格</span></button>
+      </div>
+      <details class="cb-finder">
+        <summary class="cb-icon-btn cb-finder-summary" aria-label="搜索所有目录" title="搜索所有目录" data-cb-tip="搜索所有目录">${svg('cb-ui-icon', G_SEARCH)}</summary>
+        <div class="cb-finder-pop">
+          <form class="cb-search" action="/__/search" method="get" role="search">
+            <label class="cb-filter">
+              <span class="cb-scope">全部目录</span>
+              ${svg('cb-ui-icon', G_SEARCH)}
+              <input type="search" name="q" id="cb-desk-search-q" placeholder="搜索所有目录" aria-label="搜索所有目录" autocomplete="off">
+            </label>
+            <input type="hidden" name="sort" value="">
+            <input type="hidden" name="hidden" value="">
+            <button type="submit" class="cb-btn cb-search-submit">搜索</button>
+          </form>
         </div>
-        <div id="desk-method" hidden>
-          <button id="desk-return">‹ 新增文件的查看方式</button>
-          <button data-mode="step">逐个定位</button>
-          <button data-mode="only">只看新增</button>
-          <button data-mode="float">浮层速览</button>
+      </details>
+      <button type="button" class="cb-icon-btn cb-refresh" id="desk-refresh" aria-label="刷新" title="刷新" data-cb-tip="刷新">${svg('cb-ui-icon', G_REFRESH)}</button>
+      <details class="cb-more">
+        <summary class="cb-icon-btn cb-more-btn" id="desk-more" aria-label="浏览选项" title="浏览选项" data-cb-tip="浏览选项">${dots('cb-ui-icon')}</summary>
+        <div class="cb-menu-panel cb-more-menu" role="group" aria-label="浏览选项">
+          <h4>浏览选项</h4>
+          <div id="desk-settings">
+            <button type="button" class="cb-menu-item cb-menu-check" id="desk-hidden" data-cb-hidden-toggle aria-pressed="false">${svg('cb-ui-icon', 'M2 12C6 2 18 2 22 12 18 22 6 22 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0')}<span>显示隐藏项</span></button>
+            <button type="button" class="cb-menu-item cb-menu-check" id="desk-group" aria-pressed="true"><span>文件夹优先</span></button>
+            <button type="button" class="cb-menu-item" id="desk-modes">新增文件的查看方式 <span></span> <span aria-hidden="true">›</span></button>
+            <button type="button" class="cb-menu-item" id="desk-clear"><span>清除新增标记</span></button>
+          </div>
+          <div id="desk-method" hidden>
+            <button type="button" class="cb-menu-item" id="desk-return"><span>‹ 新增文件的查看方式</span></button>
+            <button type="button" class="cb-menu-item" data-mode="step"><span>逐个定位</span></button>
+            <button type="button" class="cb-menu-item" data-mode="only"><span>只看新增</span></button>
+            <button type="button" class="cb-menu-item" data-mode="float"><span>浮层速览</span></button>
+          </div>
         </div>
-      </div>
-      <div class="desk-path">
-        <a id="desk-up" aria-label="上级目录" title="上级目录">↑</a>
-        <div id="desk-crumbs"></div>
-        <button id="desk-locate" disabled>定位当前</button>
-      </div>
-      <input type="search" id="desk-filter" aria-label="筛选当前目录" placeholder="筛选当前目录">
-      <div class="desk-tools">
-        <select id="desk-sort" aria-label="排序"></select>
-        <button id="desk-group">文件夹优先</button>
-        <button id="desk-dirs"></button><button id="desk-count"></button>
-      </div>
-      <div class="desk-stack">
-        <div class="desk-list" tabindex="0" aria-label="当前目录"></div>
-        <div class="desk-float" hidden>
-          <div>新增文件<button id="desk-close-float">收起</button></div>
-          <div class="desk-recent"></div>
+      </details>
+    </header>
+    <div class="cb-desk-body">
+      <aside class="desk-files" aria-label="文件栏">
+        <div class="desk-tools">
+          <label class="cb-filter">
+            ${svg('cb-ui-icon', G_FILTER)}
+            <input type="search" id="desk-filter" aria-label="筛选当前目录" placeholder="筛选当前目录" autocomplete="off">
+            <kbd>/</kbd>
+          </label>
+          <select id="desk-sort" class="desk-sort-select" aria-label="排序"></select>
+          <button type="button" id="desk-new" hidden></button>
+          <span class="cb-gap"></span>
+          <button type="button" id="desk-dirs" class="cb-count-btn"></button>
+          <button type="button" id="desk-count" class="cb-count-btn"></button>
         </div>
-      </div>
-      <div class="desk-foot">
-        <span role="status" id="desk-status"></span>
-        <span id="desk-paging" hidden>
-          <button id="desk-prev" aria-label="上一个新增文件">↑</button>
-          <button id="desk-next" aria-label="下一个新增文件">↓</button>
-          <button id="desk-exit">返回原处</button>
-        </span>
-      </div>
-    </aside>
-    <div class="desk-split" tabindex="0" role="separator" aria-label="文件栏宽度，回车复原" aria-orientation="vertical" title="拖动调整，双击复原"></div>
-    <main class="desk-reader">
-      <div class="desk-bar">
-        <button id="desk-back">‹ 文件</button>
-        <button id="desk-focus" title="专注阅读">专注</button>
-        <bdi dir="auto" id="desk-title"></bdi>
-        <button id="desk-source">源码</button>
-        <a id="desk-open" target="_blank" rel="noopener" title="在新标签打开">新标签 ↗</a>
-        <a id="desk-download" title="下载原文件" aria-label="下载原文件">⇩</a>
-      </div>
-      <div id="desk-update" role="status" hidden><span></span><button>重新加载</button></div>
-      <div class="desk-content" tabindex="0"></div>
-    </main>`;
+        <div class="desk-stack">
+          <div class="desk-list" tabindex="0" aria-label="当前目录"></div>
+          <div class="desk-float" hidden>
+            <div>新增文件<button type="button" id="desk-close-float">收起</button></div>
+            <div class="desk-recent"></div>
+          </div>
+        </div>
+        <div class="desk-foot">
+          <span role="status" id="desk-status"></span>
+          <span id="desk-paging" hidden>
+            <button type="button" id="desk-prev" aria-label="上一个新增文件">↑</button>
+            <button type="button" id="desk-next" aria-label="下一个新增文件">↓</button>
+            <button type="button" id="desk-exit">返回原处</button>
+          </span>
+        </div>
+      </aside>
+      <div class="desk-split" tabindex="0" role="separator" aria-label="文件栏宽度，回车复原" aria-orientation="vertical" title="拖动调整，双击复原"></div>
+      <main class="desk-reader">
+        <div class="desk-bar">
+          <button type="button" id="desk-back" aria-label="返回文件栏">${svg('cb-ui-icon', G_LEFT)}<span>文件</span></button>
+          <bdi dir="auto" id="desk-title"></bdi>
+          <span data-cb-paper-tools></span>
+          <span class="desk-bar-actions">
+            <button type="button" id="desk-locate" disabled>定位当前</button>
+            <button type="button" id="desk-focus" title="专注阅读">专注</button>
+            <button type="button" id="desk-source" hidden>源码</button>
+            <a id="desk-open" target="_blank" rel="noopener" title="在新标签打开">新标签</a>
+            <a id="desk-download" title="下载原文件" aria-label="下载原文件">下载</a>
+          </span>
+          <button type="button" class="cb-icon-btn desk-bar-more" id="desk-bar-more" aria-label="阅读操作" aria-expanded="false">${dots('cb-ui-icon')}</button>
+        </div>
+        <div id="desk-update" role="status" hidden><span></span><button type="button">重新加载</button></div>
+        <div class="desk-content" tabindex="0"></div>
+      </main>
+    </div>`;
   const $ = selector => desk.querySelector(selector);
+  const bodyEl = $('.cb-desk-body');
   const list = $('.desk-list');
   const recent = $('.desk-recent');
   const content = $('.desk-content');
   const filter = $('#desk-filter');
   const status = $('#desk-status');
-  const narrow = matchMedia('(max-width: 740px)');
+  const moreDetails = $('details.cb-more');
+  const readerBar = $('.desk-bar');
+  const narrow = matchMedia('(max-width: 760px)');
   const positions = new Map();
   const modes = Array.from(desk.querySelectorAll('[data-mode]'));
   let mode = modes.find(b => b.dataset.mode === readPref('cb-new-mode')) || modes[0];
@@ -125,32 +183,60 @@ function installDesk(api) {
       const link = document.createElement('a');
       link.append(label(name));
       linkDirectory(link, parts.slice(0, i).join('/'));
-      if (i) crumbs.append(' / ');
+      if (i) {
+        const sep = document.createElement('span');
+        sep.className = 'cb-crumb-sep';
+        sep.textContent = '/';
+        crumbs.append(sep);
+      }
+      const current = i === names.length - 1;
+      if (current) {
+        link.className = 'cb-current';
+        link.removeAttribute('href');
+        link.onclick = null;
+      }
       crumbs.append(link);
     });
     crumbs.title = '/' + directory;
     crumbs.scrollLeft = crumbs.scrollWidth;
   }
 
+  function entryTone(entry) {
+    const ext = entry.dir ? '' : entry.name.split('.').pop().toLowerCase();
+    if (entry.dir) return 'folder';
+    if (ext === 'pdf') return 'pdf';
+    if (/^(png|jpe?g|gif|svg|webp|avif|ico)$/.test(ext)) return 'image';
+    if (/^(csv|tsv|xls|xlsx|ods)$/.test(ext)) return 'data';
+    if (/^(html?|xml|css|js|mjs|cjs|ts|rs|json|py|go|java|sh|yaml|yml|toml|nix)$/.test(ext)) return 'code';
+    if (ext === 'md') return 'md';
+    if (ext === 'org') return 'org';
+    if (/^(mp3|wav|flac|m4a|ogg|mp4|mov|mkv|webm)$/.test(ext)) return 'media';
+    return 'text';
+  }
+
   function fileIcon(entry) {
-    const ext = entry.name.split('.').pop().toLowerCase();
-    const kind = entry.dir ? 'folder' : ext === 'pdf' ? 'pdf' :
-      /^(html?|xml|css|js|rs|json)$/.test(ext) ? 'code' :
-      /^(png|jpe?g|gif|svg|webp)$/.test(ext) ? 'image' :
-      /^(md|org|txt)$/.test(ext) ? 'text' : 'file';
-    const marks = {
-      folder: 'M2 6h7l2 3h11v11H2z M2 11h20',
-      pdf: 'M8 16q6-13 4-7t5 6q-6-2-9 1',
-      code: 'M10 10l-3 3 3 3m4-6 3 3-3 3',
-      image: 'M5 17l5-5 3 3 2-2 4 4 M9 8h1',
-      text: 'M8 10h6m-6 4h8m-8 4h4', file: '',
-    };
+    const tone = entryTone(entry);
+    const mark = tone === 'folder' ? G_FOLDER :
+      tone === 'pdf' ? G_PDF :
+      tone === 'image' ? G_IMG :
+      tone === 'code' ? G_CODE :
+      tone === 'data' ? G_TABLE :
+      tone === 'media' ? G_TXT : G_TXT;
+    const inner = entry.dir
+      ? `<path d="${mark}"/>`
+      : `<path d="${G_FILE}"/>${mark ? `<path d="${mark}"/>` : ''}`;
     const icon = document.createElement('span');
-    icon.className = 'desk-icon icon-' + kind;
+    icon.className = 'cb-symbol cb-tone-' + tone;
     icon.setAttribute('aria-hidden', 'true');
-    const frame = entry.dir ? '' : 'M4 2h10l6 6v14H4z M14 2v6h6';
-    icon.innerHTML = `<svg viewBox="0 0 24 24"><path d="${frame} ${marks[kind]}"/></svg>`;
+    icon.innerHTML = `<svg class="cb-symbol-svg" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
     return icon;
+  }
+
+  function splitName(name, dir) {
+    if (dir) return [name, ''];
+    const dot = name.lastIndexOf('.');
+    if (dot > 0 && dot < name.length - 1) return [name.slice(0, dot), name.slice(dot)];
+    return [name, ''];
   }
 
   function row(entry) {
@@ -159,55 +245,80 @@ function installDesk(api) {
     node.className = 'desk-row';
     node.title = name;
     node.setAttribute('aria-label', (dir ? '文件夹 ' : '文件 ') + name);
-    const chars = Array.from(name);
-    const filename = label('');
-    const tail = chars.length > 14 ? chars.splice(-10).join('') : '';
-    filename.append(label(chars.join('')), label(tail));
-    node.append(fileIcon(entry), filename);
-    if (!path) return node;
-    node.dataset.nativePathEncoded = path;
-    if (additions.has(path)) {
-      const badge = document.createElement('small');
-      badge.textContent = '新';
-      node.append(badge);
+    if (path) {
+      node.dataset.browserEntry = '';
+      node.dataset.kind = dir ? 'dir' : 'file';
+      node.dataset.nativePathEncoded = path;
     }
+    const nameWrap = document.createElement('span');
+    nameWrap.className = 'cb-name';
+    const split = splitName(name, dir);
+    const stem = document.createElement('bdi');
+    stem.className = 'cb-name-stem';
+    stem.dir = 'auto';
+    stem.textContent = split[0];
+    const titleWrap = document.createElement('span');
+    titleWrap.className = 'desk-row-title';
+    titleWrap.append(stem);
+    if (split[1]) {
+      const suffix = document.createElement('bdi');
+      suffix.className = 'cb-name-suffix';
+      suffix.dir = 'auto';
+      suffix.textContent = split[1];
+      titleWrap.append(suffix);
+    }
+    const wrap = document.createElement('span');
+    wrap.className = 'cb-name-wrap';
+    wrap.append(titleWrap);
+    nameWrap.append(fileIcon(entry), wrap);
+    if (path && additions.has(path)) {
+      const badge = document.createElement('small');
+      badge.className = 'cb-new-tag';
+      badge.textContent = '新';
+      nameWrap.append(badge);
+    }
+    node.append(nameWrap);
+    if (!path) return node;
     if (dir) linkDirectory(node, path);
     else {
       node.href = browseActionUrl(path);
       node.onclick = event => {
         if (!ordinary(event)) return;
         event.preventDefault();
-        if (tour && additions.has(path)) {
-          tour.target = path;
-          status.textContent = mode.textContent + ' ' +
-            (orderedNew().findIndex(e => e.path === path) + 1) + ' / ' + additions.size;
-          if (baseline) baseline.message = status.textContent;
-        }
-        const push = path !== state.opened;
-        state.selected = path;
-        state.opened = path;
-        state.openedKind = 'reading';
-        if (push) api.pushEntry(currentUrl());
-        else api.replaceCurrentEntry();
-        if (push || !preview) readFile(path, entry);
-        else showReader(true);
-        mark();
+        openFileEntry(entry);
       };
     }
     return node;
   }
 
+  function openFileEntry(entry, pushOverride) {
+    const path = entry.path;
+    if (!path) return;
+    if (tour && additions.has(path)) {
+      tour.target = path;
+      status.textContent = mode.textContent + ' ' +
+        (orderedNew().findIndex(e => e.path === path) + 1) + ' / ' + additions.size;
+      if (baseline) baseline.message = status.textContent;
+    }
+    const push = pushOverride !== undefined ? pushOverride : path !== state.opened;
+    state.selected = path;
+    state.opened = path;
+    state.openedKind = 'reading';
+    if (push) api.pushEntry(currentUrl());
+    else api.replaceCurrentEntry();
+    if (push || !preview) readFile(path, entry);
+    else showReader(true);
+    mark();
+  }
+
   function mark() {
-    desk.querySelectorAll('.desk-row[data-native-path-encoded]').forEach(node => {
-      const path = node.dataset.nativePathEncoded;
-      node.setAttribute('aria-current', String(path === state.opened));
-      node.classList.toggle('desk-target', path === (tour ? tour.target : state.selected));
-    });
+    api.refreshEntryStates();
     $('#desk-locate').disabled = !state.opened;
+    $('#desk-modes span').textContent = mode.textContent;
   }
 
   function height() {
-    return list.firstElementChild?.getBoundingClientRect().height || 30;
+    return list.firstElementChild?.getBoundingClientRect().height || 31;
   }
 
   function anchor() {
@@ -228,7 +339,7 @@ function installDesk(api) {
   }
 
   function orderedNew() {
-    return entries.filter(e => additions.has(e.path));
+    return entries.filter(e => e.path && additions.has(e.path));
   }
 
   function replaceRows(host, items) {
@@ -253,8 +364,8 @@ function installDesk(api) {
     $('#desk-clear').disabled = !fresh.length;
     $('#desk-paging').hidden = !tour;
     const folders = shown.filter(e => e.dir).length;
-    $('#desk-dirs').textContent = '夹 ' + folders;
-    $('#desk-count').textContent = '文件 ' + (shown.length - folders);
+    $('#desk-dirs').innerHTML = '<b>' + folders + '</b> 文件夹';
+    $('#desk-count').innerHTML = '<b>' + (shown.length - folders) + '</b> 文件';
     $('#desk-dirs').disabled = !grouped || !folders;
     $('#desk-count').disabled = !grouped || shown.length === folders;
     $('#desk-dirs').title = grouped ? '跳到文件夹' : '文件夹数';
@@ -277,8 +388,10 @@ function installDesk(api) {
     if (!tour) tour = { saved: anchor(), target: fresh[0].path };
     const i = fresh.findIndex(e => e.path === tour.target);
     tour.target = fresh[(Math.max(0, i) + delta + fresh.length) % fresh.length].path;
+    state.selected = tour.target;
     draw(tour.saved);
     center(tour.target);
+    api.replaceCurrentEntry();
   }
 
   function exitTour() {
@@ -289,7 +402,8 @@ function installDesk(api) {
   }
 
   function menu(open, secondary = false) {
-    $('.desk-menu').hidden = !open;
+    if (open) moreDetails.open = true;
+    else moreDetails.open = false;
     $('#desk-more').setAttribute('aria-expanded', String(open));
     $('#desk-settings').hidden = secondary;
     $('#desk-method').hidden = !secondary;
@@ -305,9 +419,17 @@ function installDesk(api) {
     $('#desk-sort').value = state.rules.sort;
     $('#desk-hidden').setAttribute('aria-pressed', String(state.rules.hidden));
     $('#desk-group').setAttribute('aria-pressed', String(grouped));
+    const form = $('.cb-topbar form.cb-search');
+    if (form) {
+      const sortField = form.querySelector('input[name="sort"]');
+      const hiddenField = form.querySelector('input[name="hidden"]');
+      if (sortField) sortField.value = state.rules.sort;
+      if (hiddenField) hiddenField.value = state.rules.hidden ? '1' : '0';
+    }
     document.body.dataset.cbSort = state.rules.sort;
     document.body.dataset.cbHidden = state.rules.hidden ? '1' : '0';
     document.body.dataset.nativePathEncoded = state.path;
+    mark();
   }
 
   function navigate(path, locate = null, historyRestore = false) {
@@ -380,9 +502,7 @@ function installDesk(api) {
       const data = await res.text();
       if (request === owner) commit(data, url);
     } catch (_) {
-      if (request === owner) {
-        status.textContent = '刷新失败，请重试';
-      }
+      if (request === owner) status.textContent = '刷新失败，请重试';
     } finally {
       clearTimeout(timeout);
       if (request === owner) {
@@ -397,8 +517,9 @@ function installDesk(api) {
     const rev = baseline.files.get(state.opened);
     if (!baseline.hidden && state.opened.split('/').pop().startsWith('.')) return;
     if (revision == null && rev) revision = rev;
-    if (rev && $('#desk-title').textContent === '阅读') {
-      $('#desk-title').textContent = entries.find(e => e.path === state.opened).name;
+    const titleEl = $('#desk-title');
+    if (rev && (titleEl.textContent === '阅读' || !titleEl.textContent)) {
+      titleEl.textContent = entries.find(e => e.path === state.opened).name;
     }
     $('#desk-update').hidden = !!rev && rev === revision;
     $('#desk-update span').textContent = rev ? '文件已更新' : '文件已移除';
@@ -406,8 +527,8 @@ function installDesk(api) {
   }
 
   function showReader(show) {
-    if (narrow.matches && show && !desk.classList.contains('desk-reading')) mobileAnchor = anchor();
-    desk.classList.toggle('desk-reading', show);
+    if (narrow.matches && show && !bodyEl.classList.contains('desk-reading')) mobileAnchor = anchor();
+    bodyEl.classList.toggle('desk-reading', show);
     if (narrow.matches && !show && mobileAnchor) place(mobileAnchor);
     if (narrow.matches) (show ? $('#desk-back') : list).focus({ preventScroll: true });
   }
@@ -417,11 +538,18 @@ function installDesk(api) {
     preview = null;
     dispose?.();
     dispose = null;
-    desk.classList.add('desk-empty');
+    bodyEl.classList.add('desk-empty');
+    bodyEl.classList.remove('desk-reading');
     $('#desk-update').hidden = true;
     $('#desk-title').textContent = '书桌';
-    content.innerHTML = '<div class="desk-welcome">从文件栏选择文件阅读</div>';
-    showReader(false);
+    const welcome = document.createElement('div');
+    welcome.className = 'desk-welcome';
+    const mark = document.createElement('div');
+    mark.innerHTML = svg('cb-ui-icon', G_DESK);
+    const text = document.createElement('div');
+    text.textContent = '从文件栏选择文件阅读';
+    welcome.append(mark, text);
+    content.replaceChildren(welcome);
   }
 
   async function readFile(path, entry, asSource = false, scroll, hash) {
@@ -442,12 +570,21 @@ function installDesk(api) {
     $('#desk-source').hidden = !html;
     $('#desk-source').textContent = source ? '页面' : '源码';
     $('#desk-update').hidden = true;
-    $('#desk-title').textContent = entry?.name || '阅读';
-    $('#desk-title').title = entry?.name || '';
-    desk.classList.remove('desk-empty');
+    const titleEl = $('#desk-title');
+    const fallbackName = entry?.name || entries.find(e => e.path === path)?.name || '阅读';
+    titleEl.textContent = fallbackName;
+    titleEl.title = fallbackName;
+    bodyEl.classList.remove('desk-empty');
+    const slot = $('[data-cb-paper-tools]');
+    if (slot) slot.replaceChildren();
     content.textContent = '正在打开…';
+    readerBar.classList.remove('cb-actions-open');
+    $('#desk-bar-more').setAttribute('aria-expanded', 'false');
     showReader(true);
     content.scrollTop = 0;
+    state.opened = path;
+    state.openedKind = 'reading';
+    mark();
     if (pdf && navigator.pdfViewerEnabled === false) {
       content.textContent = '此浏览器不支持内嵌 PDF，请在新标签打开或下载。';
       return;
@@ -475,8 +612,8 @@ function installDesk(api) {
       }
       const title = wrapper.querySelector('.cb-frag-title')?.textContent;
       if (title) {
-        $('#desk-title').textContent = title;
-        $('#desk-title').title = title;
+        titleEl.textContent = title;
+        titleEl.title = title;
       }
       // 文档相对链接以文件而非当前文件栏目录为基准。锚点留在本页。
       for (const node of wrapper.querySelectorAll('a[href],img[src]')) {
@@ -487,7 +624,7 @@ function installDesk(api) {
       }
       content.replaceChildren(wrapper);
       if (!api.wrapperIsPlaceholder(wrapper)) {
-        const paper = api.enhancePaper(wrapper, path, content, scroll, hash);
+        const paper = api.enhancePaper(wrapper, path, content, scroll, hash, slot);
         const toc = wrapper.querySelector('.cb-doc-toc nav');
         const media = matchMedia('(min-width: 75rem)');
         let spy;
@@ -501,6 +638,7 @@ function installDesk(api) {
           media.removeEventListener('change', track);
           paper?.();
           spy?.();
+          if (slot) slot.replaceChildren();
         };
       }
       api.renderJsonIn(wrapper);
@@ -549,16 +687,105 @@ function installDesk(api) {
     mark();
   }
 
-  $('#desk-more').onclick = () => menu($('.desk-menu').hidden);
+  $('#desk-more').addEventListener('click', () => {
+    queueMicrotask(() => {
+      const open = moreDetails.open;
+      $('#desk-more').setAttribute('aria-expanded', String(open));
+      if (open) {
+        $('#desk-settings').hidden = false;
+        $('#desk-method').hidden = true;
+        $('#desk-modes span').textContent = mode.textContent;
+        modes.forEach(b => b.setAttribute('aria-pressed', String(mode === b)));
+      }
+    });
+  });
   $('#desk-modes').onclick = () => { menu(true, true); mode.focus(); };
   $('#desk-return').onclick = () => { menu(true); $('#desk-modes').focus(); };
-  desk.addEventListener('keydown', event => {
-    if (event.key !== 'Escape') return;
-    if (!$('.desk-menu').hidden) { menu(false); $('#desk-more').focus(); }
-    else if (tour && $('.desk-files').contains(event.target)) exitTour();
+  document.addEventListener('click', event => {
+    if (moreDetails.open && !event.target.closest('details.cb-more')) menu(false);
+    const finder = $('details.cb-finder');
+    if (finder && finder.open && !event.target.closest('details.cb-finder')) finder.open = false;
+    if (readerBar.classList.contains('cb-actions-open') && !event.target.closest('.desk-bar')) {
+      readerBar.classList.remove('cb-actions-open');
+      $('#desk-bar-more').setAttribute('aria-expanded', 'false');
+    }
   });
-  desk.addEventListener('click', event => {
-    if (!event.target.closest('.desk-menu, #desk-more')) menu(false);
+  document.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    const target = event.target;
+    if (event.key === 'Escape') {
+      if (moreDetails.open) {
+        const inside = moreDetails.contains(document.activeElement);
+        menu(false);
+        if (inside) $('#desk-more').focus();
+        event.preventDefault();
+        return;
+      }
+      const finder = $('details.cb-finder');
+      if (finder && finder.open) {
+        finder.open = false;
+        finder.querySelector('summary')?.focus();
+        event.preventDefault();
+        return;
+      }
+      if (readerBar.classList.contains('cb-actions-open')) {
+        readerBar.classList.remove('cb-actions-open');
+        $('#desk-bar-more').setAttribute('aria-expanded', 'false');
+        $('#desk-bar-more').focus();
+        event.preventDefault();
+        return;
+      }
+      if (target && target.matches && target.matches('#desk-filter')) {
+        if (target.value) {
+          target.value = '';
+          tour = null;
+          draw();
+        } else target.blur();
+        event.preventDefault();
+        return;
+      }
+      if (tour && $('.desk-files').contains(target)) {
+        exitTour();
+        event.preventDefault();
+      }
+      return;
+    }
+    if (api.isEditableTarget(target)) return;
+    if (target && target.closest && target.closest('details[open]')) return;
+    if (event.key === 'j' || event.key === 'ArrowDown') {
+      if (api.moveSelection(1)) { mark(); event.preventDefault(); }
+      return;
+    }
+    if (event.key === 'k' || event.key === 'ArrowUp') {
+      if (api.moveSelection(-1)) { mark(); event.preventDefault(); }
+      return;
+    }
+    if (event.key === 'Enter' && target && target.closest &&
+        target.closest('a, button, summary')) return;
+    if (event.key === 'Enter') {
+      const path = state.selected;
+      if (path) {
+        const entry = entries.find(e => e.path === path);
+        if (entry) {
+          event.preventDefault();
+          if (entry.dir) navigate(path, path);
+          else openFileEntry(entry);
+        }
+      }
+      return;
+    }
+    if (event.key === 'Backspace') {
+      if (state.path) {
+        event.preventDefault();
+        const parent = parentEncodedPath(state.path);
+        if (parent !== null) navigate(parent, null);
+      }
+      return;
+    }
+    if (event.key === '/') {
+      filter.focus();
+      event.preventDefault();
+    }
   });
   modes.forEach(b => b.onclick = () => {
     mode = b;
@@ -572,23 +799,35 @@ function installDesk(api) {
   $('#desk-prev').onclick = () => step(-1);
   $('#desk-next').onclick = () => step(1);
   $('#desk-exit').onclick = $('#desk-close-float').onclick = exitTour;
-  $('#desk-refresh').onclick = () => refresh();
+  $('#desk-refresh').onclick = () => refresh(true);
   $('#desk-hidden').onclick = () => {
     state.rules.hidden = !state.rules.hidden;
     api.persistHidden(state.rules.hidden);
     changeRules();
   };
-  $('.desk-menu form').onsubmit = event => {
+  $('.cb-topbar form.cb-search').onsubmit = event => {
     event.preventDefault();
     location.href = api.contextUrl('search', '', event.target.elements.q.value);
   };
-  for (const view of desk.querySelectorAll('[data-view]')) {
+  for (const view of desk.querySelectorAll('[data-cb-view]')) {
     view.onclick = () => {
-      api.persistView(view.dataset.view);
-      api.handoff({ kind: 'directory', path: state.path, locate: state.selected,
-        opened: null, sameLocation: true }, view.dataset.view);
+      const next = view.dataset.cbView;
+      if (next === 'desk') return;
+      api.persistView(next);
+      const readingOpened = state.opened && state.openedKind === 'reading' ? state.opened : null;
+      const scroll = readingOpened && content.getClientRects().length ? content.scrollTop : null;
+      api.handoff({
+        kind: 'directory', path: state.path, locate: state.selected,
+        opened: readingOpened, openedKind: readingOpened ? 'reading' : null,
+        sameLocation: true, hash: location.hash, scroll,
+      }, next);
     };
   }
+  $('#desk-brand').onclick = event => {
+    if (!ordinary(event)) return;
+    event.preventDefault();
+    navigate('');
+  };
   for (const [key, text] of Object.entries({ Name: '名称', Type: '类型', Size: '大小',
     LastModified: '修改时间', LastAccess: '访问时间', Creation: '创建时间' })) {
     $('#desk-sort').add(new Option(text + ' ↑', key + ':Asc'));
@@ -608,6 +847,7 @@ function installDesk(api) {
   $('#desk-count').onclick = () => { list.scrollTop = shown.findIndex(e => !e.dir) * height(); };
   filter.oninput = () => { tour = null; draw(); };
   $('#desk-locate').onclick = () => {
+    if (!state.opened) return;
     const path = parentEncodedPath(state.opened);
     if (path !== state.path) navigate(path, state.opened);
     else {
@@ -623,11 +863,22 @@ function installDesk(api) {
   $('#desk-update button').onclick = () => readFile(state.opened,
     entries.find(e => e.path === state.opened), source);
   $('#desk-focus').onclick = event => {
-    const focused = desk.classList.toggle('desk-focused');
-    event.target.textContent = focused ? '文件栏' : '专注';
+    const focused = bodyEl.classList.toggle('desk-focused');
+    event.currentTarget.textContent = focused ? '文件栏' : '专注';
   };
+  $('#desk-bar-more').onclick = event => {
+    event.stopPropagation();
+    const open = readerBar.classList.toggle('cb-actions-open');
+    event.currentTarget.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  $('.desk-bar-actions').addEventListener('click', event => {
+    if (event.target.closest('a, button')) {
+      readerBar.classList.remove('cb-actions-open');
+      $('#desk-bar-more').setAttribute('aria-expanded', 'false');
+    }
+  });
   narrow.onchange = () => {
-    desk.classList.remove('desk-focused');
+    bodyEl.classList.remove('desk-focused');
     $('#desk-focus').textContent = '专注';
   };
   document.body.replaceChildren(desk);
@@ -688,7 +939,7 @@ function installDeskDivider(desk, split, api) {
   apply(width, false);
 }
 
-// 两个原生滚动区各安装一次。浮标不截获滚轮或行点击，只从滑块上开始拖动。
+// 原生滚动区各安装一次。浮标不截获滚轮或行点击，只从滑块上开始拖动。
 function installScrollThumb(pane, inset) {
   if (!window.ResizeObserver || !window.PointerEvent || !pane.setPointerCapture ||
       !window.CSS?.supports('scrollbar-width', 'none')) return;
