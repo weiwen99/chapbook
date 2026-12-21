@@ -60,8 +60,11 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
   const level = bar.querySelector('select');
   const settings = bar.querySelector('.paper-options');
   const details = bar.querySelector('details');
+  // 按阅读端而非服务端选择；局域网 HTTP 页面可能没有 User-Agent Client Hints。
+  const platform = navigator.userAgentData?.platform || navigator.platform;
+  const defaultFont = /^(Windows|Win32|Win64)$/i.test(platform) ? 'sans' : 'song';
   const fields = [
-    ['font', '字体', { sans: '全黑体', song: '全宋体', mixed: '黑标题 · 宋正文' }, 'sans'],
+    ['font', '字体', { sans: '全黑体', song: '全宋体', mixed: '黑标题 · 宋正文' }, defaultFont],
     ['size', '字号', ['15px', '16px', '17px', '18px', '20px', '22px', '24px'], '17px'],
     ['line', '行距', ['1.5', '1.7', '1.9', '2.1', '2.3'], '1.9'],
     ['width', '正文宽度', { auto: '自适应', fill: '铺满', '540px': '540px', '600px': '600px',

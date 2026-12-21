@@ -6,7 +6,7 @@
 //
 // 运行:
 //   cargo build --release && node tests/browser_mode_toggle_toolbar_acceptance.mjs
-//   CB_SCENARIO='A12 paper typography defaults to sans, respects stored font choices and code stays mono' node tests/browser_mode_toggle_toolbar_acceptance.mjs
+//   CB_SCENARIO='A12 Windows defaults to sans, respects stored font choices and code stays mono' node tests/browser_mode_toggle_toolbar_acceptance.mjs
 //
 // Chrome 定位: $CHROME_BIN 优先, 其次 ms-playwright / Chrome-for-Testing 已知
 // 路径 (macOS 与 Linux) 与系统常见位置.
@@ -850,6 +850,9 @@ function imageFits(m, width, height) {
 const splitMainWidth = (viewportWidth) => Math.min(520, Math.max(320, viewportWidth * 0.32));
 const near = (value, expected, tolerance = 1.5) => Math.abs(value - expected) <= tolerance;
 const SANS_NAMES = ['PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC'];
+// A10 / A11 使用本机 Chrome；A12 / A13 在同一服务上切换浏览器平台。
+const nativeFont = process.platform === 'win32' ? 'sans' : 'song';
+const nativeNames = nativeFont === 'sans' ? SANS_NAMES : ['Songti SC', 'Noto Serif CJK SC', 'SimSun'];
 const TOC_LINES_JS = `const lines = (el) => {
   const rects = [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
   return new Set(rects.map((r) => Math.round(r.top))).size;
@@ -3223,10 +3226,10 @@ await runScenario('T9 paper width and independent scrolling', async () => {
 });
 
 /* =====================================================================
- * A10–A12 阅读区 UI 三项修复 (2026-12 用户反馈):
+ * A10–A13 阅读区 UI 三项修复 (2026-12 用户反馈):
  *   - 预览分栏改为 clamp(320px, 32%, 520px)，替代旧 min(48%, 870px)
  *   - Markdown/Org 右侧目录按阅读区余宽 210→330px 伸展，正文优先且临界不收缩
- *   - 新用户默认全黑体（显式 PingFang SC / Microsoft YaHei / Noto Sans CJK SC）
+ *   - 只有 Windows 浏览器默认全黑体，其他平台默认全宋体，手动选择优先
  * ===================================================================== */
 const readTitles = [
   ['h1', '山间的旧车站'],
@@ -3279,7 +3282,7 @@ await runScenario('A10 preview split clamp(320px, 32%, 520px), controls and mobi
       panelW: preview.getBoundingClientRect().width,
       textW: doc.querySelector('p').getBoundingClientRect().width,
       fontSize: getComputedStyle(doc).fontSize,
-      fontSans: ${JSON.stringify(SANS_NAMES)}.every((n) => font.includes(n)),
+      fontMatches: ${JSON.stringify(nativeNames)}.every((n) => font.includes(n)),
       defaultFont: doc.dataset.font,
       fine: fine ? fine.textContent.trim() : '',
       fineVisible: !!fine && fine.getClientRects().length > 0,
@@ -3438,7 +3441,7 @@ await runScenario('A10 preview split clamp(320px, 32%, 520px), controls and mobi
   })()`);
   const ok = near(full.mainW, 1440) && full.listW > 1300 && full.panelHidden &&
     near(m1440.mainW, splitMainWidth(1440)) && near(m1440.panelW, 1440 - splitMainWidth(1440)) &&
-    near(m1440.textW, 882, 3) && m1440.fontSize === '17px' && m1440.fontSans && m1440.defaultFont === 'sans' &&
+    near(m1440.textW, 882, 3) && m1440.fontSize === '17px' && m1440.fontMatches && m1440.defaultFont === nativeFont &&
     m1440.fine.includes(' · ') && m1440.fineVisible && m1440.eyeVisible && m1440.menuSummary && m1440.overflow &&
     sortMenu && itemMenuVisible >= 5 &&
     gridSplit.cols === 2 && gridSplit.cardW > 100 && gridSplit.panelOpen && gridSplit.samePaper &&
@@ -3455,7 +3458,7 @@ await runScenario('A10 preview split clamp(320px, 32%, 520px), controls and mobi
       m.pageOverflow && m.toolsOverflow && m.toolbarOverflow && m.cols === 2 && m.cardW > 100) &&
     mobile.rect[0] === 0 && mobile.rect[1] === 0 && mobile.rect[2] === 390 && mobile.rect[3] === 844 &&
     mobile.topbar === 'none' && mobile.main === 'none' && !mobile.side &&
-    near(mobile.textW, 359, 3) && mobile.fontSize === '17px' && mobile.defaultFont === 'sans' && mobile.overflow &&
+    near(mobile.textW, 359, 3) && mobile.fontSize === '17px' && mobile.defaultFont === nativeFont && mobile.overflow &&
     pageErrors.length === 0 && mob.pageErrors.length === 0;
   rec('A10 preview split clamp(320px, 32%, 520px), controls and mobile', ok,
     JSON.stringify({ full, m1440, sortMenu, itemMenuVisible, gridSplit, splitChecks, narrowChecks, searchSplit, searchGrid, searchNarrow, mobile, errors: pageErrors.concat(mob.pageErrors) }));
@@ -3536,7 +3539,7 @@ await runScenario('A11 paper contents widen to 330px from spare width, wrap full
       near(m.depth3W, 247.3, 3) && m.items.length === 8 &&
       m.items.every((x, i) => x.text === expectTexts[i] && x.lines === 1 && x.visible && !x.clipped && !x.ellipsis && x.inside) &&
       m.overflow && m.navOverflow && m.weight === '400' &&
-      SANS_NAMES.every((f) => m.fontFamily.includes(f)) &&
+      nativeNames.every((f) => m.fontFamily.includes(f)) &&
       m.headingFont === m.fontFamily && m.tocFont === m.fontFamily;
     samples[ext] = m;
   }
@@ -3654,7 +3657,7 @@ await runScenario('A11 paper contents widen to 330px from spare width, wrap full
     JSON.stringify({ samples, longChecks, previewM, deskM, errors: pageErrors }));
 });
 
-await runScenario('A12 paper typography defaults to sans, respects stored font choices and code stays mono', async () => {
+await runScenario('A12 Windows defaults to sans, respects stored font choices and code stays mono', async () => {
   const dir = join(fixture, 'font-ui');
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'sample.md'),
@@ -3663,6 +3666,9 @@ await runScenario('A12 paper typography defaults to sans, respects stored font c
     '* 山间慢车\n\n** 第一节\n\n清晨，山谷里还有一层薄雾。站长拿着一串钥匙，沿着石板路走来。\n\n#+begin_src text\nTrain 017   07:35  ->  07:52\n#+end_src\n');
   const { page, pageErrors } = await fresh(1920, 1100);
   const until = (expr, label) => waitFor(() => page.evaluate(expr), label);
+  await page.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `Object.defineProperty(navigator, 'userAgentData', { value: { platform: 'Windows' } })`,
+  });
   const fontMetrics = async () => page.evaluate(`(() => {
     const doc = document.querySelector('.cb-paper');
     const select = document.querySelector('.paper-options [name=font]');
@@ -3793,9 +3799,47 @@ await runScenario('A12 paper typography defaults to sans, respects stored font c
     sansReload.dataset === 'sans' && sansReload.stored === 'sans' && isSans(sansReload.pFont) &&
     previewFont.dataset === 'sans' && previewFont.stored === null && isSans(previewFont.font) && previewFont.pWeight === '400' &&
     pageErrors.length === 0;
-  rec('A12 paper typography defaults to sans, respects stored font choices and code stays mono', ok,
+  rec('A12 Windows defaults to sans, respects stored font choices and code stays mono', ok,
     JSON.stringify({ defaultsMd, defaultsOrg, pfBody, pfHeading, pfToc, pfCode, invalid, songMd, songOrg, songReload,
       mixed, mixedCross, sansChosen, sansReload, previewFont, errors: pageErrors }));
+});
+
+await runScenario('A13 reader defaults follow the browser platform, not the server', async () => {
+  const { page, pageErrors } = await fresh(1920, 1100);
+  for (const ext of ['md', 'org']) writeFileSync(join(fixture, 'platform-font.' + ext), readSampleBody(ext));
+  const checks = [];
+  // 同一个服务端，覆盖平台提示、非安全上下文的旧接口及未知平台。
+  for (const [hint, platform, expected] of [
+    ['Windows', 'MacIntel', 'sans'], [null, 'Win32', 'sans'], [null, 'Win64', 'sans'],
+    ['macOS', 'Win32', 'song'], [null, 'MacIntel', 'song'], ['Linux', 'Linux x86_64', 'song'],
+    ['Android', 'Linux armv8l', 'song'], [null, 'iPhone', 'song'], [null, '', 'song'],
+  ]) {
+    const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `Object.defineProperties(navigator, {
+        userAgentData: { value: ${JSON.stringify(hint && { platform: hint })} },
+        platform: { value: ${JSON.stringify(platform)} },
+      })`,
+    });
+    for (const [ext, stored] of [['md', null], ['org', 'bogus'], ['md', expected === 'sans' ? 'song' : 'sans']]) {
+      await page.evaluate(stored === null ? "localStorage.removeItem('cb-paper-font')" :
+        `localStorage.setItem('cb-paper-font', ${JSON.stringify(stored)})`);
+      await page.goto(BASE + '/platform-font.' + ext);
+      await waitFor(() => page.evaluate("!!document.querySelector('.cb-paper #TOC a')"), 'platform ' + ext);
+      const m = await page.evaluate(`(() => {
+        const doc = document.querySelector('.cb-paper');
+        const fonts = ['p', 'h1', '#TOC a'].map(s => getComputedStyle(doc.querySelector(s)).fontFamily);
+        return { value: doc.dataset.font, selected: document.querySelector('select[name=font]').value,
+          saved: localStorage.getItem('cb-paper-font'), fonts };
+      })()`);
+      const want = stored === 'song' || stored === 'sans' ? stored : expected;
+      const family = want === 'sans' ? 'Microsoft YaHei' : 'Songti SC';
+      checks.push({ hint, platform, ext, stored, want, actual: m.value,
+        ok: m.value === want && m.selected === want && m.saved === stored && m.fonts.every(f => f.includes(family)) });
+    }
+    await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  }
+  rec('A13 reader defaults follow the browser platform, not the server',
+    checks.every(c => c.ok) && pageErrors.length === 0, JSON.stringify({ checks, errors: pageErrors }));
 });
 
 /* ---------- 收尾: 确定性清理 + 汇总 ---------- */
