@@ -275,7 +275,7 @@ body.cb-browser-page :focus-visible {
 .cb-main .inside {
   width: 100%; max-width: var(--cb-max); margin: 0 auto; padding-inline: var(--cb-pad);
 }
-body.cb-panel-open .cb-main { max-width: min(48%, 870px); --cb-pad: 20px; }
+body.cb-panel-open .cb-main { max-width: clamp(320px, 32%, 520px); --cb-pad: 20px; }
 .cb-tools { flex: none; }
 .cb-tools-inner {
   display: flex; align-items: center; gap: 6px; height: 74px; min-width: 0;

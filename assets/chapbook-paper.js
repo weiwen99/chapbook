@@ -61,7 +61,7 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
   const settings = bar.querySelector('.paper-options');
   const details = bar.querySelector('details');
   const fields = [
-    ['font', '字体', { song: '全宋体', sans: '黑体', mixed: '黑标题 · 宋正文' }, 'song'],
+    ['font', '字体', { sans: '全黑体', song: '全宋体', mixed: '黑标题 · 宋正文' }, 'sans'],
     ['size', '字号', ['15px', '16px', '17px', '18px', '20px', '22px', '24px'], '17px'],
     ['line', '行距', ['1.5', '1.7', '1.9', '2.1', '2.3'], '1.9'],
     ['width', '正文宽度', { auto: '自适应', fill: '铺满', '540px': '540px', '600px': '600px',
@@ -217,8 +217,16 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
     lastWidth = measureBar();
     const style = getComputedStyle(doc);
     const limit = parseFloat(width.value) || 80 * parseFloat(style.fontSize);
-    const side = toc && lastWidth >= limit + parseFloat(style.getPropertyValue('--paper-toc-space'));
+    const tocMin = parseFloat(style.getPropertyValue('--paper-toc-min'));
+    const tocMax = parseFloat(style.getPropertyValue('--paper-toc-max'));
+    const tocGap = parseFloat(style.getPropertyValue('--paper-toc-gap'));
+    // 目录只吃阅读区余宽：正文先保住 --paper-width，余宽在 210–330px 间伸展；
+    // 侧栏出现阈值沿用原最小值 (210 + 30 间距)，不足时仍折为顶部「文档目录」。
+    const room = lastWidth - limit - tocGap;
+    const side = toc && room >= tocMin;
     doc.classList.toggle('paper-side', Boolean(side));
+    const tocWidth = side ? Math.min(tocMax, Math.max(tocMin, room)) : tocMin;
+    doc.style.setProperty('--paper-toc-space', (tocWidth + tocGap) + 'px');
     // 有目录的铺满也先停在 80em，避免目录移到右侧时正文反而缩窄。
     const fill = width.value === 'fill' && (!toc || side);
     doc.style.setProperty('--paper-width', fill ? '100%' : limit + 'px');

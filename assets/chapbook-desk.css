@@ -2,14 +2,17 @@
  * 浏览壳、书桌布局与菜单样式在 chapbook-theme.css; 本文件随 DOC_STYLE
  * 内嵌于独立文档页, 因此只保留纸面/阅读导航相关规则。 */
 
-/* Aa 只影响可重排的 Markdown / Org 正文 (白纸宋体, 浅色纸面). */
+/* Aa 只影响可重排的 Markdown / Org 正文 (白纸黑体默认, 浅色纸面). */
 .cb-doc.cb-paper {
-  --paper-toc-space:240px; /* 含 30px 栏间距，供纸面布局测量 */
+  --paper-toc-min:210px;
+  --paper-toc-max:330px;
+  --paper-toc-gap:30px;
+  --paper-toc-space:calc(var(--paper-toc-min) + var(--paper-toc-gap));
   --song:"Songti SC",STSong,"Noto Serif CJK SC",SimSun,serif;
-  --sans:system-ui,"PingFang SC",sans-serif;
+  --sans:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",system-ui,sans-serif;
   --cb-text:#172b2a; --cb-bg:var(--paper-color); --cb-border:#dce5df;
   --cb-soft-bg:#f3f6f4; --cb-muted:#526660; --cb-accent:#11604f;
-  font:var(--paper-size)/var(--paper-line) var(--song); background:var(--paper-color);
+  font:var(--paper-size)/var(--paper-line) var(--sans); background:var(--paper-color);
   color:#172b2a; min-height:100%; padding:0 clamp(14px,4vw,48px) 72px; overflow-wrap:anywhere;
   color-scheme:light;
 }
@@ -19,7 +22,8 @@
 .desk-content > .cb-fragment:has(.cb-paper) { min-height:100%; }
 .cb-doc.cb-paper :is(h1,h2,h3,h4,h5,h6) { font-family:inherit; color:inherit; }
 .cb-paper :is(h1,h2,h3,h4,h5,h6) a[id] { color:inherit; scroll-margin-top:54px; }
-.cb-doc.cb-paper[data-font=sans], .cb-doc.cb-paper[data-font=mixed] :is(h1,h2,h3,h4,h5,h6) { font-family:var(--sans); }
+.cb-doc.cb-paper[data-font=song], .cb-doc.cb-paper[data-font=mixed] { font-family:var(--song); }
+.cb-doc.cb-paper[data-font=mixed] :is(h1,h2,h3,h4,h5,h6) { font-family:var(--sans); }
 /* 标题、Org main 与其余正文共用同一个上限。 */
 .cb-paper > :not(.paper-bar) { max-width:min(100%,var(--paper-width)); margin-inline:auto; }
 .cb-paper .cb-doc-layout { grid-template-areas:'toc' 'content'; grid-template-columns:minmax(0,1fr); gap:0; align-items:start; }
@@ -31,8 +35,8 @@
 .cb-paper:not(.paper-side) .paper-toc-toggle[aria-expanded=false] + nav,
 .cb-paper.paper-side .paper-toc-toggle { display:none; }
 .cb-paper.paper-side .cb-doc-layout {
-  grid-template-areas:'content toc'; grid-template-columns:minmax(0,1fr) calc(var(--paper-toc-space) - 30px);
-  max-width:calc(var(--paper-width) + var(--paper-toc-space)); gap:30px;
+  grid-template-areas:'content toc'; grid-template-columns:minmax(0,1fr) calc(var(--paper-toc-space) - var(--paper-toc-gap));
+  max-width:calc(var(--paper-width) + var(--paper-toc-space)); gap:var(--paper-toc-gap);
 }
 .cb-paper.paper-side .cb-doc-toc { position:sticky; top:60px; }
 .cb-doc-page > .cb-paper.paper-side .cb-doc-toc { top:calc(var(--cb-reading-nav-height) + 60px); }
