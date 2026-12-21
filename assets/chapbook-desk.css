@@ -7,7 +7,7 @@
   --paper-toc-min:210px;
   --paper-toc-max:330px;
   --paper-toc-gap:30px;
-  --paper-toc-space:calc(var(--paper-toc-min) + var(--paper-toc-gap));
+  --paper-toc-width:var(--paper-toc-min);
   --song:"Songti SC",STSong,"Noto Serif CJK SC",SimSun,serif;
   --sans:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",system-ui,sans-serif;
   --cb-text:#172b2a; --cb-bg:var(--paper-color); --cb-border:#dce5df;
@@ -35,8 +35,8 @@
 .cb-paper:not(.paper-side) .paper-toc-toggle[aria-expanded=false] + nav,
 .cb-paper.paper-side .paper-toc-toggle { display:none; }
 .cb-paper.paper-side .cb-doc-layout {
-  grid-template-areas:'content toc'; grid-template-columns:minmax(0,1fr) calc(var(--paper-toc-space) - var(--paper-toc-gap));
-  max-width:calc(var(--paper-width) + var(--paper-toc-space)); gap:var(--paper-toc-gap);
+  grid-template-areas:'content toc'; grid-template-columns:minmax(0,1fr) var(--paper-toc-width);
+  max-width:calc(var(--paper-width) + var(--paper-toc-width) + var(--paper-toc-gap)); gap:var(--paper-toc-gap);
 }
 .cb-paper.paper-side .cb-doc-toc { position:sticky; top:60px; }
 .cb-doc-page > .cb-paper.paper-side .cb-doc-toc { top:calc(var(--cb-reading-nav-height) + 60px); }

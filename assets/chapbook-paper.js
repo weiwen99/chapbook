@@ -221,15 +221,17 @@ function installPaper({ doc, path, scroller, scroll, hash, readPref, writePref, 
     const tocMax = parseFloat(style.getPropertyValue('--paper-toc-max'));
     const tocGap = parseFloat(style.getPropertyValue('--paper-toc-gap'));
     // 目录只吃阅读区余宽：正文先保住 --paper-width，余宽在 210–330px 间伸展；
-    // 侧栏出现阈值沿用原最小值 (210 + 30 间距)，不足时仍折为顶部「文档目录」。
+    // 「铺满」时正文占满其余宽度，目录保持最小值 210px；右侧目录出现阈值沿用原
+    // 最小值 (210 + 30 间距)，不足时仍折为顶部「文档目录」。
+    const fill = width.value === 'fill';
     const room = lastWidth - limit - tocGap;
     const side = toc && room >= tocMin;
     doc.classList.toggle('paper-side', Boolean(side));
-    const tocWidth = side ? Math.min(tocMax, Math.max(tocMin, room)) : tocMin;
-    doc.style.setProperty('--paper-toc-space', (tocWidth + tocGap) + 'px');
+    const tocWidth = side && !fill ? Math.min(tocMax, Math.max(tocMin, room)) : tocMin;
+    doc.style.setProperty('--paper-toc-width', tocWidth + 'px');
     // 有目录的铺满也先停在 80em，避免目录移到右侧时正文反而缩窄。
-    const fill = width.value === 'fill' && (!toc || side);
-    doc.style.setProperty('--paper-width', fill ? '100%' : limit + 'px');
+    const fillWidth = fill && (!toc || side);
+    doc.style.setProperty('--paper-width', fillWidth ? '100%' : limit + 'px');
     if (anchor?.node && anchor.node.getClientRects().length) {
       const line = readingLineY();
       const delta = anchor.node.getBoundingClientRect().top - (line - anchor.offset);

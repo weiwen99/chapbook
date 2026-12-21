@@ -6,6 +6,7 @@
 //
 // 运行:
 //   cargo build --release && node tests/browser_mode_toggle_toolbar_acceptance.mjs
+//   CB_SCENARIO='A12 paper typography defaults to sans, respects stored font choices and code stays mono' node tests/browser_mode_toggle_toolbar_acceptance.mjs
 //
 // Chrome 定位: $CHROME_BIN 优先, 其次 ms-playwright / Chrome-for-Testing 已知
 // 路径 (macOS 与 Linux) 与系统常见位置.
@@ -24,6 +25,7 @@ import { deflateSync } from 'node:zlib';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const results = [];
+const scenarioFilter = process.env.CB_SCENARIO;
 function rec(name, pass, facts) {
   results.push({ name, pass });
   console.log((pass ? 'PASS' : 'FAIL') + ' | ' + name + ' | ' + facts);
@@ -561,6 +563,7 @@ try {
 let activePage = null;
 
 async function runScenario(name, fn) {
+  if (scenarioFilter && name !== scenarioFilter) return;
   let failure = null;
   try {
     await fn();
@@ -846,6 +849,11 @@ function imageFits(m, width, height) {
 // 旧规则 min(48%, 870px) 按 2026-12 用户反馈调整（ADR 0005），各宽度目标见 README。
 const splitMainWidth = (viewportWidth) => Math.min(520, Math.max(320, viewportWidth * 0.32));
 const near = (value, expected, tolerance = 1.5) => Math.abs(value - expected) <= tolerance;
+const SANS_NAMES = ['PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC'];
+const TOC_LINES_JS = `const lines = (el) => {
+  const rects = [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+  return new Set(rects.map((r) => Math.round(r.top))).size;
+};`;
 
 /* ---------- 无 JS 工具 (脚本执行禁用后仅 DOM/Input/Page 域可用) ---------- */
 
@@ -1727,6 +1735,17 @@ await runScenario('T8 no-JS: hidden/sort links and real form submission preserve
   await page.send('Emulation.setScriptExecutionDisabled', { value: true });
   await noJsGoto(page, BASE + '/?sort=Name:Asc&hidden=0');
   const html = await noJsHtml(page);
+  await noJsGoto(page, BASE + '/a.md');
+  const noJsDocHtml = await noJsHtml(page);
+  const docOpenTag = noJsDocHtml.match(/<div class="cb-doc"[^>]*>/);
+  const noJsPaper = {
+    doc: !!docOpenTag,
+    paper: !noJsDocHtml.includes('cb-doc cb-paper'),
+    bar: !noJsDocHtml.includes('class="paper-bar"'),
+    font: !!docOpenTag && !/data-font=/.test(docOpenTag[0]),
+  };
+  const noJsPaperOk = noJsPaper.doc && noJsPaper.paper && noJsPaper.bar && noJsPaper.font;
+  await noJsGoto(page, BASE + '/?sort=Name:Asc&hidden=0');
   const fieldsOk =
     html.includes('data-cb-surface="directory"') &&
     html.includes('name="sort"') &&
@@ -1829,6 +1848,7 @@ await runScenario('T8 no-JS: hidden/sort links and real form submission preserve
   const locationOk = urlLocation.includes('/adir') && urlLocation.includes('sort=Name') && !urlLocation.includes('q=');
   const ok =
     fieldsOk &&
+    noJsPaperOk &&
     hiddenNavOk &&
     sortOk &&
     searchFieldsOk &&
@@ -1840,7 +1860,7 @@ await runScenario('T8 no-JS: hidden/sort links and real form submission preserve
   rec(
     'T8 no-JS: hidden/sort links and real form submission preserve fields across navigation',
     ok,
-    JSON.stringify({ fieldsOk, hiddenNavOk, sortOk, searchFieldsOk, researchOk, entryOk, parentOk, locationOk, errors: pageErrors })
+    JSON.stringify({ fieldsOk, noJsPaperOk, noJsPaper, hiddenNavOk, sortOk, searchFieldsOk, researchOk, entryOk, parentOk, locationOk, errors: pageErrors })
   );
 });
 
@@ -2391,7 +2411,7 @@ await runScenario('A4 filter, search empty state, narrow 800 split and dark toke
     JSON.stringify({ filterEmpty, searchEmpty, narrow, narrowMenu, light, dark, errors: pageErrors }));
 });
 
-await runScenario('A5 4K DPR 1.5 grid 9->4 columns and 17px paper 1360', async () => {
+await runScenario('A5 4K DPR 1.5 grid 9->2 columns and 17px paper 1360', async () => {
   const { page, pageErrors } = await fresh(1440, 900);
   await page.send('Emulation.setDeviceMetricsOverride', { width: 2560, height: 1440, deviceScaleFactor: 1.5, mobile: false });
   await page.goto(BASE + '/?sort=Name:Asc&hidden=0');
@@ -2439,7 +2459,7 @@ await runScenario('A5 4K DPR 1.5 grid 9->4 columns and 17px paper 1360', async (
   }))()`);
   await page.click('[data-cb-preview-toggle]');
   await waitFor(() => page.evaluate("document.getElementById('cb-preview').hidden"), '4k list preview closed');
-  // 独立阅读/书桌纸面: 17px 正文可达 1360px (默认 80em)，余宽足够时侧栏目录拓宽到 330px.
+  // 独立阅读/书桌纸面: 17px 正文可达 1360px (默认 80em)，余宽足够时右侧目录拓宽到 330px.
   await page.evaluate("localStorage.setItem('cb-browse-view','desk')");
   await page.goto(BASE + '/?sort=Name:Asc&hidden=0');
   await page.goto(BASE + '/paper4k?sort=Name:Asc&hidden=0');
@@ -2466,7 +2486,7 @@ await runScenario('A5 4K DPR 1.5 grid 9->4 columns and 17px paper 1360', async (
     previewOk(gridPreviewPaper) && previewOk(listPreviewPaper) &&
     paper.width === 1360 && paper.fontSize === '17px' && paper.toc === 330 &&
     paper.barInToolbar && paper.overflow && pageErrors.length === 0;
-  rec('A5 4K DPR 1.5 grid 9->4 columns and 17px paper 1360', ok,
+  rec('A5 4K DPR 1.5 grid 9->2 columns and 17px paper 1360', ok,
     JSON.stringify({ full, split, gridPreviewPaper, listPreviewPaper, paper, errors: pageErrors }));
 });
 
@@ -3112,8 +3132,9 @@ await runScenario('T9 paper width and independent scrolling', async () => {
   await choose('size', '17px');
   await open('chapter.org');
   await measure(1360, 330);
+  // 铺满时正文占满其余宽度、目录保持 210px（原行为 1864 不变）。
   await choose('width', 'fill');
-  await measure(1744, 330);
+  await measure(1864, 210);
   for (const ext of ['md', 'org']) {
     await open('plain.' + ext);
     await measure(2104, 0);
@@ -3122,21 +3143,21 @@ await runScenario('T9 paper width and independent scrolling', async () => {
     await choose('width', 'fill');
   }
   await open('chapter.md');
-  await measure(1744, 330);
+  await measure(1864, 210);
   await resize(2055);
   await measure(1360, 0);
   await page.click('.paper-toc-toggle');
   await until(`document.querySelector('#TOC a').offsetWidth > 0`, 'open document contents');
   await page.click('.paper-toc-toggle');
   await measure(1360, 0);
-  // 临界值沿用原侧栏出现点 (1360 + 210 + 30 = 1600 可用宽)：2055 折叠、2056 刚好保留 210px、
-  // 2057 余宽 1px 归目录 (211px)，正文始终 1360px 不反向收缩。
+  // 临界值沿用原右侧目录出现点 (1360 + 210 + 30 = 1600 可用宽)：2055 折叠、2056 刚好保留 210px、
+  // 2057 铺满正文 1361px 随余宽增长、目录保持 210px，跨临界正文不反向收缩。
   await resize(2056);
   await measure(1360, 210);
   await resize(2057);
-  await measure(1360, 211);
+  await measure(1361, 210);
   await resize(2560);
-  await measure(1744, 330);
+  await measure(1864, 210);
   await page.evaluate(`window.mark = document.querySelectorAll('.cb-paper p')[60]; mark.scrollIntoView({block:'center'})`);
   await choose('width', '680px');
   await measure(680, 330);
@@ -3258,7 +3279,7 @@ await runScenario('A10 preview split clamp(320px, 32%, 520px), controls and mobi
       panelW: preview.getBoundingClientRect().width,
       textW: doc.querySelector('p').getBoundingClientRect().width,
       fontSize: getComputedStyle(doc).fontSize,
-      fontSans: font.includes('PingFang SC') && font.includes('Microsoft YaHei') && font.includes('Noto Sans CJK SC'),
+      fontSans: ${JSON.stringify(SANS_NAMES)}.every((n) => font.includes(n)),
       defaultFont: doc.dataset.font,
       fine: fine ? fine.textContent.trim() : '',
       fineVisible: !!fine && fine.getClientRects().length > 0,
@@ -3355,6 +3376,41 @@ await runScenario('A10 preview split clamp(320px, 32%, 520px), controls and mobi
       overflow: document.documentElement.scrollWidth <= innerWidth + 1,
     };
   })()`);
+  // 搜索结果网格在预览分栏下仍双列，761/800 时搜索工具条与网格不横溢。
+  await page.click('[data-cb-view="grid"]');
+  await until("!document.querySelector('#cb-view-grid').hidden && !!document.querySelector('#cb-view-grid .cb-grid-item[data-native-path-encoded=\"split-ui/split.md\"]')", 'search grid');
+  const searchGrid = await page.evaluate(`(() => {
+    const shelf = document.querySelector('.cb-shelf-files');
+    const card = document.querySelector('#cb-view-grid .cb-grid-item[data-native-path-encoded="split-ui/split.md"]');
+    return {
+      cols: getComputedStyle(shelf).gridTemplateColumns.split(' ').filter(Boolean).length,
+      cardW: card.offsetWidth,
+      panelOpen: !document.getElementById('cb-preview').hidden,
+      overflow: document.documentElement.scrollWidth <= innerWidth + 1,
+    };
+  })()`);
+  const searchNarrow = [];
+  for (const w of [761, 800]) {
+    await page.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 0, mobile: false });
+    await until(`Math.abs(document.querySelector('main.cb-main').getBoundingClientRect().width - 320) <= 1.5`, 'search narrow ' + w);
+    await settleFrames(page);
+    searchNarrow.push(await page.evaluate(`(() => {
+      const main = document.querySelector('main.cb-main');
+      const tools = main.querySelector('.cb-tools-inner');
+      const bar = document.querySelector('#cb-preview .cb-preview-toolbar');
+      const grid = document.querySelector('.cb-shelf-files');
+      return {
+        width: innerWidth,
+        mainW: main.getBoundingClientRect().width,
+        panelW: document.getElementById('cb-preview').getBoundingClientRect().width,
+        pageOverflow: document.documentElement.scrollWidth <= innerWidth + 1,
+        toolsOverflow: !tools || tools.scrollWidth <= tools.clientWidth + 1,
+        toolbarOverflow: bar.scrollWidth <= bar.clientWidth + 2,
+        cols: getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length,
+        cardW: document.querySelector('#cb-view-grid .cb-grid-item[data-native-path-encoded="split-ui/split.md"]').offsetWidth,
+      };
+    })()`));
+  }
   await page.close();
   // 手机 390px：全屏预览不变，无分栏。
   const mob = await fresh(390, 844, false, true);
@@ -3394,12 +3450,15 @@ await runScenario('A10 preview split clamp(320px, 32%, 520px), controls and mobi
     near(searchSplit.mainW, splitMainWidth(1440)) &&
     near(searchSplit.panelW, 1440 - splitMainWidth(1440)) &&
     near(searchSplit.textW, 882, 3) && searchSplit.overflow &&
+    searchGrid.cols === 2 && searchGrid.cardW > 100 && searchGrid.panelOpen && searchGrid.overflow &&
+    searchNarrow.every((m) => near(m.mainW, 320) && near(m.panelW, m.width - 320) &&
+      m.pageOverflow && m.toolsOverflow && m.toolbarOverflow && m.cols === 2 && m.cardW > 100) &&
     mobile.rect[0] === 0 && mobile.rect[1] === 0 && mobile.rect[2] === 390 && mobile.rect[3] === 844 &&
     mobile.topbar === 'none' && mobile.main === 'none' && !mobile.side &&
     near(mobile.textW, 359, 3) && mobile.fontSize === '17px' && mobile.defaultFont === 'sans' && mobile.overflow &&
     pageErrors.length === 0 && mob.pageErrors.length === 0;
   rec('A10 preview split clamp(320px, 32%, 520px), controls and mobile', ok,
-    JSON.stringify({ full, m1440, sortMenu, itemMenuVisible, gridSplit, splitChecks, narrowChecks, searchSplit, mobile, errors: pageErrors.concat(mob.pageErrors) }));
+    JSON.stringify({ full, m1440, sortMenu, itemMenuVisible, gridSplit, splitChecks, narrowChecks, searchSplit, searchGrid, searchNarrow, mobile, errors: pageErrors.concat(mob.pageErrors) }));
 });
 
 await runScenario('A11 paper contents widen to 330px from spare width, wrap fully and stay consistent', async () => {
@@ -3428,10 +3487,7 @@ await runScenario('A11 paper contents widen to 330px from spare width, wrap full
     const nav = doc.querySelector('#TOC');
     const p = doc.querySelector('.cb-doc-content p');
     const links = [...nav.querySelectorAll('li > a')];
-    const lines = (el) => {
-      const rects = [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
-      return new Set(rects.map((r) => Math.round(r.top))).size;
-    };
+    ${TOC_LINES_JS}
     const nr = nav.getBoundingClientRect();
     const items = links.map((a) => {
       const r = a.getBoundingClientRect();
@@ -3477,10 +3533,10 @@ await runScenario('A11 paper contents widen to 330px from spare width, wrap full
     const m = await metricsFor();
     m.ok = m.side && m.asideW === 330 && m.navW === 330 && near(m.gap, 30) &&
       near(m.pW, 1360) && m.fontSize === '17px' && parseFloat(m.lineHeight) >= 32.2 &&
-      m.depth3W >= 240 && m.items.length === 8 &&
+      near(m.depth3W, 247.3, 3) && m.items.length === 8 &&
       m.items.every((x, i) => x.text === expectTexts[i] && x.lines === 1 && x.visible && !x.clipped && !x.ellipsis && x.inside) &&
       m.overflow && m.navOverflow && m.weight === '400' &&
-      ['PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC'].every((f) => m.fontFamily.includes(f)) &&
+      SANS_NAMES.every((f) => m.fontFamily.includes(f)) &&
       m.headingFont === m.fontFamily && m.tocFont === m.fontFamily;
     samples[ext] = m;
   }
@@ -3496,10 +3552,7 @@ await runScenario('A11 paper contents widen to 330px from spare width, wrap full
       const beforeY = window.scrollY;
       nav.scrollTop = 140;
       const links = [...nav.querySelectorAll('li > a')];
-      const lines = (el) => {
-        const rects = [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
-        return new Set(rects.map((r) => Math.round(r.top))).size;
-      };
+      ${TOC_LINES_JS}
       const nr = nav.getBoundingClientRect();
       const described = links.map((a) => {
         const r = a.getBoundingClientRect();
@@ -3559,20 +3612,22 @@ await runScenario('A11 paper contents widen to 330px from spare width, wrap full
   await page.click('tr.cb-row[data-native-path-encoded="reading-ui/toc-sample.md"] [data-cb-action="preview"]');
   await until("!!document.querySelector('#cb-preview .cb-paper.paper-side') && (document.querySelector('#cb-preview #TOC')?.offsetWidth || 0) === 330", 'preview 330');
   await settleFrames(page);
-  const previewM = await page.evaluate(`(() => {
-    const doc = document.querySelector('#cb-preview .cb-paper');
+  const paperTocSummary = (selector) => page.evaluate(`(() => {
+    ${TOC_LINES_JS}
+    const doc = document.querySelector(${JSON.stringify(selector)});
     const links = [...doc.querySelectorAll('#TOC li > a')];
-    const lines = (el) => new Set([...el.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
     return {
       asideW: doc.querySelector('.cb-doc-toc').offsetWidth,
       navW: doc.querySelector('#TOC').offsetWidth,
       pW: doc.querySelector('.cb-doc-content p').getBoundingClientRect().width,
       wrapped: links.filter((a) => lines(a) > 1).length,
       count: links.length,
-      visible: links.every((a) => a.getClientRects().length > 0 && !(a.scrollWidth > a.clientWidth + 1)),
+      visible: links.every((a) => a.getClientRects().length > 0 &&
+        !(a.scrollWidth > a.clientWidth + 1) && !(a.scrollHeight > a.clientHeight + 1)),
       overflow: document.documentElement.scrollWidth <= innerWidth + 1,
     };
   })()`);
+  const previewM = await paperTocSummary('#cb-preview .cb-paper');
   const deskLoad = waitForLoad(page);
   await page.click('[data-cb-view="desk"]');
   await deskLoad;
@@ -3580,20 +3635,7 @@ await runScenario('A11 paper contents widen to 330px from spare width, wrap full
   await page.click('.desk-row[title="toc-sample.md"]');
   await until("!!document.querySelector('.desk-content .cb-paper.paper-side') && (document.querySelector('.desk-content #TOC')?.offsetWidth || 0) === 330", 'desk 330');
   await settleFrames(page);
-  const deskM = await page.evaluate(`(() => {
-    const doc = document.querySelector('.desk-content .cb-paper');
-    const links = [...doc.querySelectorAll('#TOC li > a')];
-    const lines = (el) => new Set([...el.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
-    return {
-      asideW: doc.querySelector('.cb-doc-toc').offsetWidth,
-      navW: doc.querySelector('#TOC').offsetWidth,
-      pW: doc.querySelector('.cb-doc-content p').getBoundingClientRect().width,
-      wrapped: links.filter((a) => lines(a) > 1).length,
-      count: links.length,
-      visible: links.every((a) => a.getClientRects().length > 0 && !(a.scrollWidth > a.clientWidth + 1)),
-      overflow: document.documentElement.scrollWidth <= innerWidth + 1,
-    };
-  })()`);
+  const deskM = await paperTocSummary('.desk-content .cb-paper');
   const ok = Object.values(samples).every((m) => m.ok) &&
     Object.values(longChecks).every((m) => m.scrollable && m.scrollTop > 0 && m.pageY === m.beforeY &&
       m.overflowY === 'auto' && m.navOverflow && m.pageOverflow &&
@@ -3649,8 +3691,7 @@ await runScenario('A12 paper typography defaults to sans, respects stored font c
       lineHeight: cs.lineHeight,
     };
   })()`);
-  const sansNames = ['PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC'];
-  const isSans = (f) => sansNames.every((n) => f.includes(n));
+  const isSans = (f) => SANS_NAMES.every((n) => f.includes(n));
   const isSong = (f) => /Songti SC/.test(f);
   async function platformFonts(selector) {
     await page.send('DOM.enable');
@@ -3760,6 +3801,7 @@ await runScenario('A12 paper typography defaults to sans, respects stored font c
 /* ---------- 收尾: 确定性清理 + 汇总 ---------- */
 
 await shutdown();
+if (scenarioFilter && results.length === 0) throw new Error('No matching scenario: ' + scenarioFilter);
 const pass = results.filter((r) => r.pass).length;
 console.log('SUMMARY: ' + pass + '/' + results.length);
 if (pass !== results.length) {
