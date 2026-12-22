@@ -249,7 +249,7 @@ CHROME_BIN=/path/to/chrome node tests/browser_pdf_native_open_acceptance.mjs
 默认使用 `target/release/chapbook`；可用 `CB_BIN` 指定其他构建产物。三套浏览器验收需使用完整 Google Chrome（`chrome-headless-shell` 不支持 BFCache，PDF/历史用例会失败）：`CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`。
 
 行为契约、安全不变量与模块说明见 [AGENTS.md](AGENTS.md)；
-设计提案见 [docs/](docs)。
+设计提案见 [docs/](docs)，标志原稿与应用建议见 [品牌资产](docs/brand/README.md)。
 
 ## License
 

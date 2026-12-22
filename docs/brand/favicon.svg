@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="Chapbook">
+<rect x="0" y="0" width="16" height="16" rx="3" fill="#FAF7ED"/>
+<path fill="#103F37" fill-rule="evenodd" d="M1 4Q4 4 7 6V14Q4 12 1 12Z M2.4 5.9L6 8.1V9.25L2.4 11.1V9.75L4.45 8.6L2.4 7.35Z"/>
+<path fill="#127362" fill-rule="evenodd" d="M8 6Q10 4 12 3V11Q10 12 8 14Z M10.8 13.55L13 11.7V5.5L15 5V12.5Z"/>
+<circle fill="#DA4C2E" cx="7" cy="2.6" r="1.5"/>
+
+</svg>
