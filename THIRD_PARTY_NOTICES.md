@@ -129,6 +129,19 @@ Zig、INI、Nix、Svelte）：
 | [maud](https://github.com/lambda-fairy/maud) | MIT OR Apache-2.0 | HTML 模板 |
 | [axum](https://github.com/tokio-rs/axum) / [tokio](https://github.com/tokio-rs/tokio) | MIT | HTTP 服务运行时 |
 
+可选图形启动器通过 `launcher` 特性额外静态链接以下 crate（默认 CLI 构建不包含）：
+
+| crate | 许可证 | 用途 |
+|---|---|---|
+| [eframe / egui 0.38.1](https://github.com/emilk/egui)（含 egui_glow、egui-winit） | MIT OR Apache-2.0 | 跨平台窗口与自绘界面 |
+| [glow 0.17](https://github.com/grovesNL/glow) / [glutin 0.32](https://github.com/rust-windowing/glutin) | MIT OR Apache-2.0 OR Zlib / Apache-2.0 | OpenGL 加载 |
+| [winit 0.30](https://github.com/rust-windowing/winit) | Apache-2.0 | 窗口、输入与剪贴板 |
+| [rfd 0.17](https://github.com/PolyMeilex/rfd) | MIT | 原生文件夹选择框（Linux 使用 xdg-desktop-portal） |
+| [fontique 0.13](https://github.com/linebender/parley) | Apache-2.0 OR MIT | 按字重读取系统字体 |
+| [if-addrs 0.16](https://github.com/ExodusMovement/if-addrs) | MIT OR BSD-3-Clause | 局域网 IPv4 地址枚举 |
+| [png 0.18](https://github.com/image-rs/image-png) | MIT OR Apache-2.0 | 内嵌位图解码 |
+| [windows-sys 0.61](https://github.com/microsoft/windows-rs) / [dunce 1](https://github.com/kornelski/dunce)（仅 Windows） | MIT OR Apache-2.0 | 系统默认应用打开与 COM 接口 |
+
 其余传递依赖（clap、chrono、tower-http、percent-encoding 等）的完整清单与许可证见
 [crates.io](https://crates.io) 各 crate 页面；`Cargo.lock` 记录了精确版本。
 

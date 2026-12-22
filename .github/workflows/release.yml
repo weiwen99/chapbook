@@ -43,23 +43,23 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
             toolchain: stable
-            bin: chapbook
-            features: ""
+            bin: chapbook,chapbook-launcher
+            features: launcher
             archive: "chapbook-$target"
           # macOS Apple Silicon (macos-latest 自 2026-06 起为 macOS 26 arm64)
           - os: macos-latest
             target: aarch64-apple-darwin
             toolchain: stable
-            bin: chapbook
-            features: ""
+            bin: chapbook,chapbook-launcher
+            features: launcher
             archive: "chapbook-$target"
           # Windows x86_64 GNU: 与 CI 相同的 MinGW-w64 工具链; zip 内同时包含
-          # CLI 与可选图形启动器 (--features windows-launcher).
+          # CLI 与图形启动器 (--features launcher; windows-launcher 为旧别名).
           - os: windows-latest
             target: x86_64-pc-windows-gnu
             toolchain: stable-x86_64-pc-windows-gnu
             bin: chapbook,chapbook-launcher
-            features: windows-launcher
+            features: launcher
             archive: "chapbook-$target"
     runs-on: ${{ matrix.os }}
     steps:
@@ -115,6 +115,8 @@ jobs:
           mkdir -p dist
           { echo '# Chapbook'; sed '1,/<\/picture><\/h1>/d' README.md; } > dist/README.md
           grep -q '^## Features' dist/README.md
+      # Linux x86_64 / macOS 发布包同时包含 chapbook 与 chapbook-launcher
+      # (--features launcher); Windows 同理.
       # 构建 release 二进制, 打包 chapbook-<target>.tar.gz / .zip (内含 LICENSE, README.md),
       # 上传到该 tag 的 release; 同时生成并上传 <archive>.sha256 校验和.
       - name: Build and upload

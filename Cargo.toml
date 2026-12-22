@@ -16,17 +16,23 @@ path = "src/main.rs"
 [[bin]]
 name = "chapbook-launcher"
 path = "src/launcher/main.rs"
-required-features = ["windows-launcher"]
+required-features = ["launcher"]
 
 [features]
 default = []
-windows-launcher = [
-    "dep:parking_lot",
+# 三平台统一图形启动器（macOS / Linux / Windows）。默认构建只含 CLI。
+launcher = [
+    "dep:eframe",
     "dep:rfd",
-    "windows-sys/Win32_Graphics_Gdi",
-    "windows-sys/Win32_System_LibraryLoader",
-    "windows-sys/Win32_UI_Input_KeyboardAndMouse",
+    "dep:png",
+    "dep:if-addrs",
+    "dep:fontique",
+    "dep:winit",
 ]
+# v0.8.x 的 Windows 启动器特性名；保留别名，等价于 launcher。
+windows-launcher = ["launcher"]
+# 视觉回归截图场景注入（仅测试用；不进入发布构建）。
+launcher-snapshots = ["launcher", "eframe/__screenshot"]
 
 [dependencies]
 axum = "0.8"
@@ -59,11 +65,32 @@ comrak = { version = "0.54", default-features = false }
 # 渲染失败返回 Err, 由 math.rs 回退原文显示
 katex = "0.4"
 syntect = "5"
+# 以下为 launcher 特性可选依赖：三平台共用同一套 egui 自绘界面。
+# eframe 用 glow（OpenGL）后端；系统字体按需加载（fontique）提供中文回退。
+eframe = { version = "0.38.1", optional = true, default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "system_fonts",
+    "accesskit",
+    "clipboard",
+    "links",
+    "x11",
+    "wayland",
+] }
+# 仅用于 Linux 上让 winit 通过 dlopen 加载 libwayland（musl 静态构建不链接系统库）。
+winit = { version = "0.30", optional = true, default-features = false, features = ["wayland-dlopen"] }
+# 直接依赖 fontique（egui 系统字体回退已启用同一版本），按字重挑选中文字体供界面使用。
+fontique = { version = "0.13.0", optional = true, default-features = false }
+# 原生文件夹选择：macOS NSOpenPanel / Windows IFileDialog / Linux xdg-desktop-portal。
+# 不启用 wayland 特性：其 wayland-backend 会链接 libwayland-client，破坏 musl 静态分发。
+rfd = { version = "0.17", optional = true, default-features = false, features = ["xdg-portal"] }
+# 运行中界面嵌入的 PNG 资源解码（构建期由品牌 SVG 栅格化，见 docs/brand/README.md）。
+png = { version = "0.18", optional = true }
+# 局域网访问时枚举本机非回环 IPv4 地址。
+if-addrs = { version = "0.16", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 dunce = "1"
-parking_lot = { version = "0.12", optional = true }
-rfd = { version = "0.17", default-features = false, optional = true }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]

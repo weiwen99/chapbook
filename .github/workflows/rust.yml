@@ -41,6 +41,12 @@ jobs:
       run: cargo fmt --check
     - name: Lint
       run: cargo clippy --locked --all-targets -- -D warnings
+    - name: Test optional launcher
+      run: cargo test --locked --all-targets --features launcher
+    - name: Lint optional launcher
+      run: cargo clippy --locked --all-targets --features launcher -- -D warnings
+    - name: Check launcher snapshot feature
+      run: cargo check --locked --all-targets --features launcher-snapshots
     - uses: actions/setup-node@v5
       if: runner.os == 'Linux'
       with:
@@ -78,8 +84,12 @@ jobs:
     - name: Build default CLI without launcher
       run: cargo build --locked --bins --target x86_64-pc-windows-gnu
     - name: Test Windows routes and optional launcher
-      run: cargo test --locked --all-targets --features windows-launcher --target x86_64-pc-windows-gnu
+      run: cargo test --locked --all-targets --features launcher --target x86_64-pc-windows-gnu
+    - name: Check legacy windows-launcher alias
+      run: cargo check --locked --bins --features windows-launcher --target x86_64-pc-windows-gnu
+    - name: Check launcher snapshot feature
+      run: cargo check --locked --bins --features launcher-snapshots --target x86_64-pc-windows-gnu
     - name: Check formatting
       run: cargo fmt --check
     - name: Lint Windows targets
-      run: cargo clippy --locked --all-targets --features windows-launcher --target x86_64-pc-windows-gnu -- -D warnings
+      run: cargo clippy --locked --all-targets --features launcher --target x86_64-pc-windows-gnu -- -D warnings

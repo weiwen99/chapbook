@@ -5,9 +5,12 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=src/launcher/launcher.rc");
     println!("cargo:rerun-if-changed=docs/brand/Chapbook-App.ico");
-    if env::var_os("CARGO_FEATURE_WINDOWS_LAUNCHER").is_none()
-        || env::var_os("CARGO_CFG_WINDOWS").is_none()
+    if env::var_os("CARGO_FEATURE_LAUNCHER").is_none()
+        && env::var_os("CARGO_FEATURE_WINDOWS_LAUNCHER").is_none()
     {
+        return;
+    }
+    if env::var_os("CARGO_CFG_WINDOWS").is_none() {
         return;
     }
 
