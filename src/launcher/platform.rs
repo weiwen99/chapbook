@@ -2,6 +2,7 @@
 
 use std::io;
 use std::path::PathBuf;
+#[cfg(not(windows))]
 use std::process::{Command, Stdio};
 #[cfg(not(windows))]
 use std::time::{Duration, Instant};

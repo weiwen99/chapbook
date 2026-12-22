@@ -1117,7 +1117,7 @@ fn draw_home(
 
         let base_painter = c.p.clone();
         c.p = base_painter.with_clip_rect(clip);
-        for i in 0..n {
+        for (i, entry) in model.config.recent.iter().enumerate().take(n) {
             let row_top = rows_top + i as f32 * 60.0 - *recent_scroll;
             if row_top + 60.0 <= rows_top || row_top >= rows_top + clip.height() {
                 continue;
@@ -1127,16 +1127,14 @@ fn draw_home(
             let response = c
                 .interact(("recent-row", i), hit, Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(meta::display_path_text(std::path::Path::new(
-                    &model.config.recent[i].path,
-                )));
+                .on_hover_text(meta::display_path_text(std::path::Path::new(&entry.path)));
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(
                     egui::Role::Button,
                     true,
                     format!(
                         "打开 {}",
-                        meta::display_path_text(std::path::Path::new(&model.config.recent[i].path))
+                        meta::display_path_text(std::path::Path::new(&entry.path))
                     ),
                 )
             });
@@ -1153,7 +1151,6 @@ fn draw_home(
                 c.prect(35.0, row_top + (60.0 - 31.0) / 2.0, 25.0, 31.0),
                 i % 3,
             );
-            let entry = &model.config.recent[i];
             let display_info = Folder::from_stored(&entry.path);
             let meta_x = 35.0 + 25.0 + 14.0;
             let label = relative_day_label(entry.last_opened, Local::now());
