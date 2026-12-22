@@ -26,3 +26,4 @@
 - [浏览页与独立阅读页](../../src/render.rs)通过 `/__/static/brand/` 引用标签页图标。独立阅读页的正文不放标志。网页图形由[程序内嵌](../../src/assets.rs)，[静态路由](../../src/routes.rs)只提供选定的四个文件。
 - [仓库首页](../../README.md)使用横版标志。[发行包](../../.github/workflows/release.yml)里的 README 使用文字标题，离线查看时无需配图。
 - 图形启动器的窗口图标使用应用图标 PNG，Windows EXE 使用[应用图标 ICO](Chapbook-App.ico)，由应用图标 SVG 输出 16、24、32、48、64、128 和 256 像素七档。[构建脚本](../../build.rs)只为启动器链接图标资源。启动器「扉页」界面的横版标志与山水由 SVG 栅格化为位图并内嵌，见 [`src/launcher/assets/README.md`](../../src/launcher/assets/README.md)。
+- 图形启动器「扉页」首页的浅色界面截图见 [Chapbook-Launcher.png](Chapbook-Launcher.png)。
