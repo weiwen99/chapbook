@@ -4,7 +4,7 @@
 </picture></h1>
 
 chapbook（/ˈtʃæpbʊk/，小册子）—— 轻量高性能静态文件服务器：把一个目录变成一本可读的小册子。
-默认构建命令行程序 `chapbook`；Windows 另提供可选图形启动器。每个程序均可独立单文件运行，
+默认构建命令行程序 `chapbook`；另提供可选图形启动器 `chapbook-launcher`（macOS、Linux、Windows）。每个程序均可独立单文件运行，
 前端资源全部内嵌，无外部资源文件依赖。
 
 ## Features
@@ -56,27 +56,30 @@ chapbook（/ˈtʃæpbʊk/，小册子）—— 轻量高性能静态文件服务
 - 不包含 DRM、MOBI、XPS/OXPS、ODG、`.fb2.zip`，也不新增书签、标注或阅读进度同步。
   实现限额、安全约束与验收见[定稿设计](.scratch/book-previews/spec.md)及[评审记录](.scratch/book-previews/review.md)。
 
-## Windows 可选图形启动器
+## 可选图形启动器
 
-默认构建仅包含 CLI，不引入图形启动器和文件夹选择库。需要图形界面时，
-按下方 Windows 工具链说明准备环境，再显式构建：
+默认构建仅包含 CLI，不引入图形界面和文件夹选择库。需要图形界面时显式构建：
 
-```powershell
-cargo build --release --locked --features windows-launcher --bin chapbook-launcher
+```bash
+cargo build --release --locked --features launcher --bin chapbook-launcher
 ```
 
-双击 `target\release\chapbook-launcher.exe`：
+`windows-launcher` 是 v0.8.x 的旧特性名，保留为 `launcher` 的别名。三个平台共用同一套界面与状态机：
+窗口宽 672 pt，浅色/深色随系统切换；点击「选择文件夹…」或把文件夹拖进窗口后开始启动。
+启动器用「扉页」界面呈现首页（最近打开的文件夹）、运行页（地址与访问范围）、启动设置和提示页：
 
-1. 在系统选择框中选中要浏览的文件夹，点击“选择文件夹”。
-2. 程序自动启动本机服务，并在默认浏览器中打开该文件夹。
-3. 保留状态窗口；需要时点“重新打开浏览器”。
-4. 用完点击“停止并退出”，或关闭状态窗口。仅关闭浏览器不会停止服务。
+- 访问范围默认「仅限本机」；切到「局域网」并保存后，下次启动任何文件夹都先确认无密码访问警告。
+- 端口默认自动；选择固定端口时遇到占用会给出「这次用自动端口」或去设置修改的提示。
+- 关闭窗口或点「停止服务」会优雅停止内嵌服务，等待上限 2 秒；仅关闭浏览器不会停止服务。
+- 自动打开浏览器失败不会阻塞停止，运行页会内联显示错误；「复制地址」把当前地址写入剪贴板。
 
-无需输入路径或选择端口；中文、空格路径可直接选择，多个实例使用各自的空闲端口。
-取消选择不启动服务。浏览器启动在独立工作线程执行，失败会在状态窗口内提示访问地址，
-不会阻塞停止操作；停止时的优雅关闭等待上限为 2 秒，不依赖服务 worker 的计时器。
-启动器与 CLI 各自独立，不需配套另一个二进制或源码；启动器可单独复制到其他目录使用。
-CLI 与图形启动器都无运行时工具依赖，不需要 Rust、GCC、PowerShell 或 WSL。
+启动器内嵌与服务端同一个 Router，和 CLI 各自独立，不需要另一个二进制或源码，可单独复制运行。
+它不依赖 Rust、GCC、PowerShell、WSL 或任何外部运行工具；Linux 上需要桌面环境提供 OpenGL 与
+X11/Wayland 运行库（启动时按需加载），文件夹选择框经 xdg-desktop-portal。配置保存在平台标准配置目录的
+`Chapbook/config.json`（Linux 为 `$XDG_CONFIG_HOME/chapbook/config.json`），包含访问范围、固定端口、
+自动打开浏览器和最多 8 条最近目录；缺失或损坏时回退默认值。路径显示沿用网页的转义规则（非法字节显示为
+`\xNN`，不把控制字符直接写入界面）。非 UTF-8 路径本次仍可正常服务，但不写入最近记录，因为 JSON 配置无法
+无损保存它。
 
 ## Build
 
@@ -113,7 +116,7 @@ ws2_32 等），不需要 MinGW/GCC/MSYS2 或额外运行库；下列 GNU 工具
 [mingw-builds](https://github.com/niXman/mingw-builds-binaries/releases) 的 `x86_64-…-posix-seh-msvcrt-…` 包）
 与 GNU `patch`（可使用 Git for Windows 附带的 `usr\bin\patch.exe`，本机验证版本为 2.7.6）。
 QuickJS 在构建期调用 `patch` 应用补丁，并使用 GNU C 扩展；不能仅安装 Visual Studio/MSVC 后直接构建。
-构建 Windows 图形启动器还需要 MinGW-w64 的 `windres`，用于把图标嵌入 EXE。
+Windows 构建图形启动器还需要 MinGW-w64 的 `windres`，用于把图标嵌入 EXE。
 CI 显式安装 MSYS2 的 `patch`，避免误用 runner 中会崩溃的 Strawberry Perl 版本；这些工具都不是运行时依赖。
 
 先安装 Rust GNU 工具链，并将上述 MinGW-w64 包解压到自选位置。
@@ -128,7 +131,7 @@ rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
 cargo +stable-x86_64-pc-windows-gnu build --release --locked
 
 # 可选：构建图形启动器（默认构建不包含）
-cargo +stable-x86_64-pc-windows-gnu build --release --locked --features windows-launcher --bin chapbook-launcher
+cargo +stable-x86_64-pc-windows-gnu build --release --locked --features launcher --bin chapbook-launcher
 
 # 服务当前目录；浏览器访问 http://127.0.0.1:8888/
 .\target\release\chapbook.exe .
@@ -136,8 +139,8 @@ cargo +stable-x86_64-pc-windows-gnu build --release --locked --features windows-
 .\target\release\chapbook.exe --port 9000 "D:\文档"
 ```
 
-默认产物 `chapbook.exe` 保留原有命令行用法；显式启用 `windows-launcher` 后可另构建图形启动器。
-每个二进制均可单独运行。CLI 按 `Ctrl+C` 停止，GUI 关闭状态窗口停止。
+默认产物 `chapbook.exe` 保留原有命令行用法；显式启用 `launcher`（或旧别名 `windows-launcher`）后可另构建图形启动器。
+每个二进制均可单独运行。CLI 按 `Ctrl+C` 停止，图形启动器关闭窗口或点「停止服务」停止。
 默认只允许本机访问；除非确实需要局域网共享，不要改为 `--host 0.0.0.0`。
 
 ### Install

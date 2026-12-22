@@ -25,13 +25,15 @@ cargo test                  # 全部测试（无外部依赖，恒跑）
 cargo fmt --check           # 格式检查（提交前必须过）
 cargo clippy --all-targets  # 静态检查（零警告基线，提交前必须过）
 ./target/release/chapbook /path/to/serve   # 运行；--help 查看参数
-cargo run --features windows-launcher --bin chapbook-launcher # Windows 可选图形启动器
+cargo run --features launcher --bin chapbook-launcher # 三平台可选图形启动器
 ```
 
 无 Makefile / 脚本封装，全部走 cargo 标准命令。`default-run = "chapbook"` 保持既有 CLI 运行方式。
-默认构建仅包含 CLI；Windows 图形启动器通过 `windows-launcher` 特性显式启用，使用 GUI subsystem。
-启动器内嵌同一 Router，同进程绑定 `127.0.0.1:0`；取消选择不启动服务，浏览器在独立工作线程打开。
-状态窗口显示安全路径与实际 URL；浏览器忙时仍可停止，失败以内联状态提示并允许再次打开。
+默认构建仅包含 CLI；三平台图形启动器通过 `launcher` 特性显式启用（`windows-launcher` 为旧别名），
+Windows 使用 GUI subsystem。启动器按「扉页」设计用 `eframe`/`egui` 自绘窗口（glow/OpenGL），
+内嵌同一 Router，同进程绑定 `127.0.0.1:0` 或配置的端口；访问范围、固定端口与自动打开浏览器等设置保存在平台
+标准配置目录的 `config.json`。取消选择或关闭提示页不启动服务；浏览器在独立工作线程打开。
+运行页显示文件夹、安全路径、地址与访问范围；浏览器失败以内联状态提示并允许再次打开或复制地址。
 关闭/X/停止统一发送 graceful shutdown，由 GUI 线程的 `std::sync::mpsc::recv_timeout` 最多等待 2 秒，
 之后不再等待服务 worker 或浏览器任务。不能依赖服务 worker 驱动退出计时器，也不能遗留后台服务。
 
@@ -55,8 +57,15 @@ src/
   lib.rs       # 库入口（集成测试依赖 lib target；books 保持私有）
   desktop.rs   # 仅 Windows：CLI native-open 与 GUI 共用的 ShellExecuteExW 默认应用接口
   launcher/
-    main.rs    # GUI 生命周期：选择目录、自动端口、默认浏览器、同进程 HTTP 服务与有界退出
-    gui.rs     # Windows 原生选择框、状态窗口与 Win32 消息事件（无 WebView）
+    main.rs    # 启动 eframe 窗口；入口只装配窗口选项
+    core.rs    # 配置、最近目录、页面流转与副作用请求（与图形层无关，可单测）
+    app.rs     # eframe App：状态机、内嵌服务、平台集成与界面连接
+    ui.rs      # 「扉页」界面：首页、运行页、设置与提示页自绘
+    service.rs # 同进程内嵌服务、端口冲突与局域网地址
+    platform.rs# 默认浏览器打开与原生文件夹选择框
+    fonts.rs   # 按字重挑选系统拉丁与 CJK 字体（Linux 不依赖 libfontconfig）
+    assets.rs  # 内嵌品牌 PNG 与图标蒙版
+    snapshot.rs # 仅 launcher-snapshots 特性：视觉回归场景注入
   opts.rs      # clap CLI 定义与校验
   sort.rs      # SortBy/SortColumn/SortOrder，解析 "Column:Order"
   meta.rs      # FileMeta 精确 PathBuf identity、安全文件名显示、RFC 3986/RFC 8187 编码、时间格式化
@@ -292,7 +301,8 @@ tests/
 | tracing + tracing-subscriber | 日志 | `RUST_LOG` 环境变量控制级别 |
 | getrandom 0.4 | 启动令牌 | 系统安全随机源，Windows 不访问 `/dev/urandom`；失败仍拒绝启动 |
 | windows-sys 0.61 + dunce 1（仅 Windows） | 系统默认应用打开 | COM 初始化后 `ShellExecuteExW`，仅在无损时简化 canonicalize 的 verbatim 前缀，无 shell |
-| rfd 0.17 + parking_lot 0.12（Windows 可选特性） | 原生文件夹选择框与跨线程通知 | 仅 `windows-launcher` 启用；与直接依赖共用 windows-sys 0.61，无脚本/外部 runtime |
+| eframe 0.38.1（glow）+ winit 0.30（仅 `launcher` 特性） | 三平台启动器界面 | `glow` OpenGL 后端，自绘「扉页」界面；`winit` 仅启用 `wayland-dlopen`，musl 静态二进制不链接系统库 |
+| rfd 0.17 + if-addrs 0.16 + fontique 0.13 + png 0.18（仅 `launcher` 特性） | 原生文件夹选择、局域网地址、系统字体、内嵌位图 | `rfd` 只用 `xdg-portal`，不引入 GTK；Linux 字体从字体目录读取，不依赖 libfontconfig；无外部 runtime |
 
 Materialize 前端资源来自 [materializecss/materialize](https://github.com/materializecss/materialize)
 社区维护分支（v2.3.3，MIT）。浏览页面自 ADR 0005 起不再加载这两个文件；资源与静态路由仅为旧 URL
