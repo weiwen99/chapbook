@@ -20,9 +20,9 @@
 - 应用图标：[SVG](Chapbook-App.svg) · [1024 × 1024 PNG](Chapbook-App.png)。
 - 标签页图标：[SVG](favicon.svg) · [多尺寸 ICO](favicon.ico) · PNG（[16](favicon-16.png)、[32](favicon-32.png)、[48](favicon-48.png) 像素）。
 
-## 应用建议
+## 界面用法
 
-1. **浏览器标签页**。先用小尺寸图标，便于在多个标签页里找回书桌或文章。在 [页面模板](../../src/render.rs) 的 `page_shell` 和 `doc_page` 中共用图标声明。沿用[内嵌资源](../../src/assets.rs)和[静态路由](../../src/routes.rs)，显式指向 `/__/static/` 下的图标，给用户目录里的 `/favicon.ico` 留出原路径。
-2. **统一顶栏**。在 `topbar` 中用独立图形替换 `.cb-brand-mark` 的两条斜线，保留 `.cb-brand-name` 文字和首页链接。书桌、列表视图、网格视图与搜索页共用这一处。按[现有样式](../../assets/chapbook-theme.css)，屏宽不超过 370 px 时仍只显示品牌文字。独立阅读页保留文件名和阅读操作，正文不放标志。
-3. **项目介绍**。仓库首页和发布说明适合用横版。若在根 README 中嵌图，需同时考虑[发行包](../../.github/workflows/release.yml)里的离线副本：目前发布流程带上 README，但不带本目录。
-4. **Windows 图形启动器**。以应用图标为母稿制作多尺寸 ICO，分别检查资源管理器中的程序图标和[状态窗口](../../src/launcher/gui.rs)的图标。后者目前使用系统默认的 `IDI_APPLICATION`。
+- 书桌、列表视图、网格视图和搜索页的统一顶栏使用独立图形，旁边的 Chapbook 文字保留首页链接。[主题样式](../../assets/chapbook-theme.css)按系统明暗切换图形，屏宽不超过 370 px 时仅保留品牌文字。
+- [浏览页与独立阅读页](../../src/render.rs)通过 `/__/static/brand/` 引用标签页图标。独立阅读页的正文不放标志。网页图形由[程序内嵌](../../src/assets.rs)，[静态路由](../../src/routes.rs)只提供选定的四个文件。
+- [仓库首页](../../README.md)使用横版标志。[发行包](../../.github/workflows/release.yml)里的 README 使用文字标题，离线查看时无需配图。
+- Windows 图形启动器的 EXE 和[状态窗口](../../src/launcher/gui.rs)共用[应用图标 ICO](Chapbook-App.ico)，由应用图标 SVG 输出 16、24、32、48、64、128 和 256 像素七档。[构建脚本](../../build.rs)只为启动器链接图标资源。

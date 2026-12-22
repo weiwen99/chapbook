@@ -1546,6 +1546,65 @@ async fn non_utf8_basename_listed_without_anchor() {
 }
 
 #[tokio::test]
+async fn brand_icons_are_embedded_and_do_not_shadow_user_files() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("doc.md"), "# Test").unwrap();
+    std::fs::write(dir.path().join("favicon.ico"), "user icon").unwrap();
+    let router = app(dir.path());
+    for url in ["/", "/__/search?q=doc", "/doc.md"] {
+        let body = body_string(get(router.clone(), url).await).await;
+        let (head, _) = body.split_once("</head>").unwrap();
+        assert_eq!(head.matches(r#"rel="icon""#).count(), 2);
+        for name in ["favicon.svg", "favicon-32.png"] {
+            assert!(has_href_path(head, &format!("/__/static/brand/{name}")));
+        }
+    }
+    let fragment = body_string(get(router.clone(), "/doc.md?fragment=1").await).await;
+    assert!(!fragment.contains("/__/static/brand/"));
+    for (name, expected) in [
+        (
+            "mark.svg",
+            include_bytes!("../docs/brand/Chapbook-Mark.svg").as_slice(),
+        ),
+        (
+            "mark-dark.svg",
+            include_bytes!("../docs/brand/Chapbook-Mark-on-dark.svg").as_slice(),
+        ),
+        (
+            "favicon.svg",
+            include_bytes!("../docs/brand/favicon.svg").as_slice(),
+        ),
+        (
+            "favicon-32.png",
+            include_bytes!("../docs/brand/favicon-32.png").as_slice(),
+        ),
+    ] {
+        let res = get(router.clone(), &format!("/__/static/brand/{name}")).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let mime = if name.ends_with(".svg") {
+            "image/svg+xml"
+        } else {
+            "image/png"
+        };
+        assert_eq!(content_type(&res), mime);
+        assert_eq!(
+            to_bytes(res.into_body(), usize::MAX).await.unwrap(),
+            expected
+        );
+    }
+    assert_eq!(
+        get(router.clone(), "/__/static/brand/README.md")
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        body_string(get(router, "/favicon.ico").await).await,
+        "user icon"
+    );
+}
+
+#[tokio::test]
 async fn static_assets_served() {
     let dir = fixture();
     let res = get(app(dir.path()), "/__/static/css/materialize.min.css").await;

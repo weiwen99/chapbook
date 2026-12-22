@@ -434,6 +434,10 @@ async fn status() -> &'static str {
 
 async fn static_asset(AxumPath(path): AxumPath<String>) -> Response {
     match path.as_str() {
+        "brand/mark.svg" => asset_response(assets::MARK, "image/svg+xml"),
+        "brand/mark-dark.svg" => asset_response(assets::MARK_DARK, "image/svg+xml"),
+        "brand/favicon.svg" => asset_response(assets::FAVICON, "image/svg+xml"),
+        "brand/favicon-32.png" => asset_bytes_response(assets::FAVICON_PNG, "image/png"),
         "css/materialize.min.css" => asset_response(assets::MATERIALIZE_CSS, "text/css"),
         "css/chapbook-theme.css" => asset_response(assets::THEME_CSS, "text/css"),
         "css/chapbook-doc.css" => asset_response(render::DOC_STYLE, "text/css"),

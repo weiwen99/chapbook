@@ -1,6 +1,11 @@
 //! 内嵌静态资源 (Materialize v2.3.3, materializecss/materialize 社区维护分支;
 //! KaTeX v0.16.7, 与 katex crate 内嵌的 JS 版本一致, 见 THIRD_PARTY_NOTICES).
 
+pub const MARK: &str = include_str!("../docs/brand/Chapbook-Mark.svg");
+pub const MARK_DARK: &str = include_str!("../docs/brand/Chapbook-Mark-on-dark.svg");
+pub const FAVICON: &str = include_str!("../docs/brand/favicon.svg");
+pub const FAVICON_PNG: &[u8] = include_bytes!("../docs/brand/favicon-32.png");
+
 pub const MATERIALIZE_CSS: &str = include_str!("../assets/materialize.min.css");
 pub const MATERIALIZE_JS: &str = include_str!("../assets/materialize.min.js");
 pub const THEME_CSS: &str = include_str!("../assets/chapbook-theme.css");

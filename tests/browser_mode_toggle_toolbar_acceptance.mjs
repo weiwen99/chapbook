@@ -905,6 +905,36 @@ async function noJsWaitLoadAfter(page, action) {
   await sleep(200);
 }
 
+await runScenario('Brand: shared mark follows color scheme and compact layout', async () => {
+  const { page, pageErrors } = await fresh(1280, 800, true);
+  for (const width of [1280, 390, 370]) {
+    await page.send('Emulation.setDeviceMetricsOverride', {
+      width, height: 800, deviceScaleFactor: 1, mobile: width < 760,
+    });
+    for (const scheme of ['light', 'dark']) {
+      await page.send('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-color-scheme', value: scheme }],
+      });
+      await settleFrames(page);
+      const file = scheme === 'dark' ? 'mark-dark.svg' : 'mark.svg';
+      const ok = await page.evaluate(`(async () => {
+        const home = document.querySelector('.cb-topbar .cb-brand');
+        const mark = home.querySelector('.cb-brand-mark');
+        if (home.pathname !== '/' || home.innerText.trim() !== 'Chapbook' ||
+            document.documentElement.scrollWidth > innerWidth) return false;
+        if (${width} <= 370) return mark.offsetWidth === 0;
+        const image = new Image();
+        image.src = '/__/static/brand/${file}';
+        await image.decode();
+        return mark.offsetWidth > 0 && mark.offsetWidth === mark.offsetHeight &&
+          getComputedStyle(mark).backgroundImage.includes(image.src);
+      })()`);
+      if (!ok) throw new Error(`brand: ${width} ${scheme}`);
+    }
+  }
+  rec('Brand: shared mark follows color scheme and compact layout', !pageErrors.length, pageErrors);
+});
+
 /* =====================================================================
  * T1 从书桌切到列表，沿用默认显示规则，不写排序与隐藏偏好。
  * ===================================================================== */

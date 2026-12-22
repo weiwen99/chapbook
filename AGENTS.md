@@ -91,7 +91,7 @@ tests/
 ## 行为契约（改动必须保持，测试锁定）
 
 1. `GET /__/status` 返回 200，body 精确为 `simple static server is running.\n`。
-2. 静态资源挂载在 `/__/static/{css,js}/...`（目录列表页的 HTML 硬编码引用该前缀）。
+2. 内嵌静态资源按白名单挂载在 `/__/static/`。品牌资源仅从 `docs/brand/` 选取两套顶栏图形和 SVG、32px PNG 标签页图标，挂载在 `/__/static/brand/`。根路径 `/favicon.ico` 留给用户文件。
 3. 条目出口统一接受 `?sort=Column:Order&hidden=0|1`；**非法值返回 404**（不是 400）。
    默认 Name:Asc、隐藏关闭；仅按条目自身原始 basename 的 `.` 前缀过滤，root 与 `../` 不过滤，
    不限制隐藏目录/文件直链。除书桌显式请求的混排外，六键双向排序始终目录优先，主键方向不反转次级名称/完整路径升序。

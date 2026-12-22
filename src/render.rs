@@ -485,6 +485,13 @@ fn browse_foot(total: usize) -> Markup {
     }
 }
 
+fn tab_icons() -> Markup {
+    html! {
+        link rel="icon" type="image/png" sizes="32x32" href="/__/static/brand/favicon-32.png";
+        link rel="icon" type="image/svg+xml" sizes="any" href="/__/static/brand/favicon.svg";
+    }
+}
+
 /// 目录/搜索完整页顶栏: 品牌、路径、视图切换、全局搜索、刷新与浏览选项.
 fn topbar(
     q: Option<&str>,
@@ -800,6 +807,7 @@ fn page_shell(shell: PageShell) -> Markup {
         html lang="zh-CN" {
             head {
                 meta charset="utf-8";
+                (tab_icons())
                 meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1, minimum-scale=1";
                 title { (shell.title) }
                 link rel="stylesheet" href="/__/static/css/chapbook-doc.css";
@@ -1779,6 +1787,7 @@ pub fn doc_page(
         html lang="zh-CN" {
             head {
                 meta charset="utf-8";
+                (tab_icons())
                 meta name="viewport" content="width=device-width, initial-scale=1.0";
                 title { (title) }
                 // KaTeX 数学排版 (服务端渲染输出的 .katex 结构依赖此样式表与字体)

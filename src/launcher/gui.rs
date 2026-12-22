@@ -18,7 +18,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::{PCWSTR, w};
 
 const CLASS_NAME: PCWSTR = w!("ChapbookLauncherWindow");
-const WINDOW_TITLE: PCWSTR = w!("chapbook — 状态窗口");
+const WINDOW_TITLE: PCWSTR = w!("Chapbook — 状态窗口");
 const SERVER_STOPPED: u32 = WM_APP + 1;
 const BROWSER_FINISHED: u32 = WM_APP + 2;
 const STATUS_ID: u16 = 1104;
@@ -431,14 +431,15 @@ struct WindowClass {
 
 impl WindowClass {
     fn new() -> io::Result<Self> {
-        // These standard icon/cursor handles are shared system resources, not
+        // LoadIconW and LoadCursorW return shared handles, not
         // owned objects. The class registration itself is owned and released.
         unsafe {
             let instance = GetModuleHandleW(null());
             if instance.is_null() {
                 return Err(win32_error("GetModuleHandleW"));
             }
-            let icon = LoadIconW(null_mut(), IDI_APPLICATION);
+            // MAKEINTRESOURCEW(1): the icon group in launcher.rc.
+            let icon = LoadIconW(instance, std::ptr::without_provenance(1));
             if icon.is_null() {
                 return Err(win32_error("LoadIconW"));
             }

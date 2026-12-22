@@ -119,10 +119,11 @@ body.cb-browser-page :focus-visible {
 }
 .cb-brand:hover { text-decoration: none; }
 .cb-brand-mark {
-  height: 18px; width: 21px;
-  border-inline: 5px solid var(--cb-ui-green);
-  display: inline-block;
-  transform: skewY(-12deg);
+  width: 26px; height: 26px;
+  background: center / contain no-repeat url("/__/static/brand/mark.svg");
+}
+@media (prefers-color-scheme: dark) {
+  .cb-brand-mark { background-image: url("/__/static/brand/mark-dark.svg"); }
 }
 .cb-path {
   flex: 1; min-width: 0;
@@ -952,7 +953,7 @@ body.cb-browser-page .desk-overlay { scrollbar-width: none; }
     flex-wrap: wrap; gap: 0; padding: 6px 11px 4px; min-height: auto;
   }
   .cb-topbar .cb-brand { margin-right: auto; font-size: 20px; gap: 6px; }
-  .cb-topbar .cb-brand-mark { width: 18px; height: 16px; border-width: 4px; }
+  .cb-topbar .cb-brand-mark { width: 21px; height: 21px; }
   .cb-path {
     order: 8; flex-basis: 100%; margin: 3px 0 0; gap: 2px; font-size: 13px;
     border-top: 1px solid var(--cb-ui-line); padding-top: 2px;
@@ -1031,7 +1032,7 @@ body.cb-browser-page .desk-overlay { scrollbar-width: none; }
 }
 
 @media (max-width: 370px) {
-  .cb-brand-mark { display: none; }
+  .cb-topbar .cb-brand-mark { display: none; }
   .cb-topbar .cb-brand { font-size: 17px; }
   .cb-view-btn { padding-inline: 6px; font-size: 12px; }
   .cb-topbar .cb-icon-btn { width: 32px; min-height: 34px; }

@@ -108,6 +108,13 @@ jobs:
           if ($patch -notlike "*\msys64\*") { throw "unexpected patch: $patch" }
           if ($gcc -notlike "*\msys64\*") { throw "unexpected gcc: $gcc" }
           rustc -vV
+      # 离线包没有仓库的 docs/brand 目录，保留纯文字标题。
+      - name: Prepare offline README
+        shell: bash
+        run: |
+          mkdir -p dist
+          { echo '# Chapbook'; sed '1,/<\/picture><\/h1>/d' README.md; } > dist/README.md
+          grep -q '^## Features' dist/README.md
       # 构建 release 二进制, 打包 chapbook-<target>.tar.gz / .zip (内含 LICENSE, README.md),
       # 上传到该 tag 的 release; 同时生成并上传 <archive>.sha256 校验和.
       - name: Build and upload
@@ -118,5 +125,5 @@ jobs:
           features: ${{ matrix.features }}
           archive: ${{ matrix.archive }}
           locked: true
-          include: LICENSE,README.md
+          include: LICENSE,dist/README.md
           checksum: sha256
