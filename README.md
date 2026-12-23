@@ -143,6 +143,24 @@ cargo +stable-x86_64-pc-windows-gnu build --release --locked --features launcher
 每个二进制均可单独运行。CLI 按 `Ctrl+C` 停止，图形启动器关闭窗口或点「停止服务」停止。
 默认只允许本机访问；除非确实需要局域网共享，不要改为 `--host 0.0.0.0`。
 
+### macOS 应用包（DMG）
+
+macOS 应用包把 `chapbook` 与 `chapbook-launcher` 放进 `Chapbook.app`，再和「应用程序」快捷方式一起打成 DMG：
+
+```bash
+cargo build --release --locked --bins --features launcher --target aarch64-apple-darwin
+scripts/package-macos-dmg.sh --sign \
+  --bin-dir target/aarch64-apple-darwin/release \
+  --output dist/Chapbook-<版本>-macos-arm64.dmg \
+  --version <版本>
+```
+
+`--sign` 使用 `MACOS_SIGN_IDENTITY`（或钥匙串中已有的 Developer ID Application 身份），并需要
+`APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_PASSWORD`：脚本会签名、公证并装订应用与 DMG。
+没有这些凭据时改用 `--ad-hoc` 生成仅 ad-hoc 签名的本地验收包；下载后的 ad-hoc 包仍会被 Gatekeeper 拦截。
+CI 的 `macos-dmg` 任务在有证书时自动走 `--sign`，从 Repository secrets 读取 `MACOS_CERTIFICATE`（base64 的 `.p12`）、
+`MACOS_CERTIFICATE_PASSWORD`、`MACOS_SIGN_IDENTITY`（可选）、`APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_PASSWORD`。
+
 ### Install
 
 ```bash
@@ -150,8 +168,15 @@ cp target/release/chapbook /usr/local/bin/
 ```
 
 预编译二进制与中文发布说明见 [GitHub Releases](https://github.com/weiwen99/chapbook/releases)。
+macOS Apple Silicon 提供 `Chapbook-<版本>-macos-arm64.dmg`：打开后把 `Chapbook.app` 拖入「应用程序」，
+`chapbook-launcher` 与命令行程序 `chapbook` 都在应用包内。其余平台与命令行单独使用仍可下载压缩包。
 v0.9.0 支持 Linux x86_64（musl）、macOS Apple Silicon 和 Windows x86_64（GNU），版本说明见
 [v0.9.0 发布概要](docs/release-notes-v0.9.0.md)。更新后需重启原有 chapbook 进程。
+
+macOS 发布包在配置 Apple Developer ID 证书与公证凭据的 CI 中自动签名并公证；没有凭据时 CI 仍会
+生成仅 ad-hoc 签名的 DMG 用于验收，首次打开可能被 Gatekeeper 拦截。验收时可先把 `Chapbook.app` 拖入
+「应用程序」，再到「系统设置 → 隐私与安全性」点「仍要打开」，或对本地验收包执行
+`xattr -dr com.apple.quarantine /Applications/Chapbook.app`。
 
 ## Run
 
