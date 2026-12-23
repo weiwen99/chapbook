@@ -43,7 +43,7 @@ jobs:
           targets: aarch64-apple-darwin
       - name: Verify tag matches Cargo version
         run: |
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          version="$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)"
           if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
             echo "::error::Cargo.toml version ${version} does not match tag ${GITHUB_REF_NAME}"
             exit 1
@@ -86,7 +86,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          version="$(awk -F'"' '/^version = "/ { print $2; exit }' Cargo.toml)"
           if [ "$HAS_MACOS_CERT" = "true" ]; then
             mode="--sign"
           else

@@ -28,7 +28,7 @@ cargo clippy --all-targets  # 静态检查（零警告基线，提交前必须�
 cargo run --features launcher --bin chapbook-launcher # 三平台可选图形启动器
 ```
 
-构建与测试全部走 cargo 标准命令；macOS 应用包由 `scripts/package-macos-dmg.sh` 封装。`default-run = "chapbook"` 保持既有 CLI 运行方式。
+构建与测试全部走 cargo 标准命令；macOS 应用包由 `scripts/build-macos-dmg.sh` 调用 `scripts/package-macos-dmg.sh` 封装。`default-run = "chapbook"` 保持既有 CLI 运行方式。
 默认构建仅包含 CLI；三平台图形启动器通过 `launcher` 特性显式启用（`windows-launcher` 为旧别名），
 Windows 使用 GUI subsystem。启动器按「扉页」设计用 `eframe`/`egui` 自绘窗口（glow/OpenGL），
 内嵌同一 Router，同进程绑定 `127.0.0.1:0` 或配置的端口；访问范围、固定端口与自动打开浏览器等设置保存在平台
@@ -96,6 +96,7 @@ tests/
   books.rs     # 书籍 HTTP 回归（资产/内链/协商/归档和 XML 边界）
   sort.rs      # SortBy 解析测试
 scripts/
+  build-macos-dmg.sh   # cargo 构建 + package-macos-dmg.sh 一键打包（--sign/--ad-hoc）
   package-macos-dmg.sh # 打包 Chapbook.app 与 DMG（--sign 签名/公证，--ad-hoc 本地验收）
 ```
 

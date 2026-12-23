@@ -19,6 +19,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --bin-dir|--output|--version)
       [ $# -ge 2 ] && [ -n "$2" ] || { usage; exit 2; }
+      case "$2" in -*) echo "missing value for $1" >&2; usage; exit 2 ;; esac
       case "$1" in
         --bin-dir) BIN_DIR="$2" ;;
         --output) OUTPUT="$2" ;;
@@ -45,7 +46,13 @@ done
 [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "invalid version: $VERSION" >&2; exit 2; }
 [ -x "$BIN_DIR/chapbook" ] || { echo "missing executable: $BIN_DIR/chapbook" >&2; exit 1; }
 [ -x "$BIN_DIR/chapbook-launcher" ] || { echo "missing executable: $BIN_DIR/chapbook-launcher" >&2; exit 1; }
-[ -f "$ROOT/docs/brand/Chapbook-App.png" ] || { echo "missing app icon" >&2; exit 1; }
+ICON_SOURCE="$ROOT/docs/brand/AppIcon.icon"
+[ -f "$ICON_SOURCE/icon.json" ] || { echo "missing Icon Composer source: $ICON_SOURCE" >&2; exit 1; }
+[ -f "$ROOT/docs/brand/Chapbook-App.png" ] || { echo "missing legacy app icon PNG" >&2; exit 1; }
+xcrun --find actool >/dev/null 2>&1 || {
+  echo "actool not found; install full Xcode (Command Line Tools alone cannot compile Icon Composer icons)" >&2
+  exit 1
+}
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/chapbook-dmg.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -62,6 +69,19 @@ printf 'APPL????' > "$CONTENTS/PkgInfo"
 [ -f "$ROOT/LICENSE" ] && cp "$ROOT/LICENSE" "$CONTENTS/Resources/LICENSE"
 [ -f "$ROOT/THIRD_PARTY_NOTICES.md" ] && cp "$ROOT/THIRD_PARTY_NOTICES.md" "$CONTENTS/Resources/THIRD_PARTY_NOTICES.md"
 
+mkdir -p "$WORK/icon-out"
+xcrun actool "$ICON_SOURCE" \
+  --compile "$WORK/icon-out" \
+  --platform macosx \
+  --minimum-deployment-target 11.0 \
+  --target-device mac \
+  --app-icon AppIcon \
+  --output-partial-info-plist "$WORK/icon-partial.plist" \
+  --output-format human-readable-text
+[ -f "$WORK/icon-out/Assets.car" ] || { echo "actool did not produce Assets.car" >&2; exit 1; }
+cp "$WORK/icon-out/Assets.car" "$CONTENTS/Resources/Assets.car"
+
+# 旧版 macOS 使用 .icns；保留透明圆角的完整尺寸图标集（macOS 26+ 读取 Assets.car）。
 ICONSET="$WORK/AppIcon.iconset"
 mkdir -p "$ICONSET"
 for spec in \
@@ -86,6 +106,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Chapbook</string>
   <key>CFBundleExecutable</key><string>chapbook-launcher</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundleIdentifier</key><string>org.weiwen.chapbook</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Chapbook</string>

@@ -147,19 +147,23 @@ cargo +stable-x86_64-pc-windows-gnu build --release --locked --features launcher
 
 macOS 应用包把 `chapbook` 与 `chapbook-launcher` 放进 `Chapbook.app`，再和「应用程序」快捷方式一起打成 DMG：
 
+一键构建并打包（版本号默认取 `Cargo.toml`，输出到 `dist/`）：
+
 ```bash
-cargo build --release --locked --bins --features launcher --target aarch64-apple-darwin
-scripts/package-macos-dmg.sh --sign \
-  --bin-dir target/aarch64-apple-darwin/release \
-  --output dist/Chapbook-<版本>-macos-arm64.dmg \
-  --version <版本>
+scripts/build-macos-dmg.sh --ad-hoc
+scripts/build-macos-dmg.sh --sign
 ```
 
+也可以分开执行 `cargo build --release --locked --bins --features launcher --target aarch64-apple-darwin` 与
+`scripts/package-macos-dmg.sh (--sign|--ad-hoc) --bin-dir target/aarch64-apple-darwin/release --output FILE.dmg --version VERSION`。
 `--sign` 使用 `MACOS_SIGN_IDENTITY`（或钥匙串中已有的 Developer ID Application 身份），并需要
 `APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_PASSWORD`：脚本会签名、公证并装订应用与 DMG。
 没有这些凭据时改用 `--ad-hoc` 生成仅 ad-hoc 签名的本地验收包；下载后的 ad-hoc 包仍会被 Gatekeeper 拦截。
 CI 的 `macos-dmg` 任务在有证书时自动走 `--sign`，从 Repository secrets 读取 `MACOS_CERTIFICATE`（base64 的 `.p12`）、
 `MACOS_CERTIFICATE_PASSWORD`、`MACOS_SIGN_IDENTITY`（可选）、`APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_PASSWORD`。
+打包需要完整 Xcode（`actool`；只装 Command Line Tools 不够）：`docs/brand/AppIcon.icon` 是 Icon Composer 源，
+`actool` 据此生成 macOS 26 及以后使用的 `Assets.car`；旧版 macOS 的 `AppIcon.icns` 仍由
+`docs/brand/Chapbook-App.png` 生成。`Info.plist` 同时写 `CFBundleIconName` 与 `CFBundleIconFile`。
 
 ### Install
 

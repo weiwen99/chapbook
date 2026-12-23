@@ -17,7 +17,7 @@
 | 单色横版 | [黑](Chapbook-Logo-black.svg) | [白](Chapbook-Logo-white.svg) |
 | 单色图形 | [墨绿](Chapbook-Mark-ink.svg) · [黑](Chapbook-Mark-black.svg) | [白](Chapbook-Mark-white.svg) |
 
-- 应用图标：[SVG](Chapbook-App.svg) · [1024 × 1024 PNG](Chapbook-App.png)。
+- 应用图标：[SVG](Chapbook-App.svg) · [1024 × 1024 PNG](Chapbook-App.png) · [Icon Composer 源](AppIcon.icon)（打包时 `actool` 编译出 macOS 26 及以后使用的 `Assets.car`；旧版 macOS 的 `AppIcon.icns` 仍由 PNG 生成）。
 - 标签页图标：[SVG](favicon.svg) · [多尺寸 ICO](favicon.ico) · PNG（[16](favicon-16.png)、[32](favicon-32.png)、[48](favicon-48.png) 像素）。
 
 ## 界面用法
