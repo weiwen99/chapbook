@@ -33,6 +33,16 @@ jobs:
     - uses: dtolnay/rust-toolchain@stable
       with:
         components: rustfmt, clippy
+    - name: Validate macOS icon source
+      if: runner.os == 'macOS'
+      run: |
+        out="$RUNNER_TEMP/chapbook-icon-check"
+        mkdir -p "$out"
+        xcrun actool docs/brand/AppIcon.icon --compile "$out" --platform macosx \
+          --minimum-deployment-target 11.0 --target-device mac --app-icon AppIcon \
+          --output-partial-info-plist "$RUNNER_TEMP/chapbook-icon-check.plist" \
+          --output-format human-readable-text
+        test -f "$out/Assets.car"
     - name: Build
       run: cargo build --locked --bins --verbose
     - name: Run tests
