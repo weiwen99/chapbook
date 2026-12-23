@@ -810,7 +810,7 @@ dependencies = [
 
 [[package]]
 name = "chapbook"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "anydoc",
  "axum",
