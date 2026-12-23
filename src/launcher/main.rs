@@ -26,9 +26,11 @@ fn main() -> eframe::Result<()> {
     // macOS 的 Dock 图标由应用包里的 AppIcon.icon / AppIcon.icns 提供；
     // eframe 的 with_icon 在 macOS 会调用 NSApplication.setApplicationIconImage，
     // 用内嵌 PNG 覆盖系统图标并绕过 macOS 26 的图标网格。
-    if !cfg!(target_os = "macos")
-        && let Some(icon) = assets::app_icon()
-    {
+    // viewport.icon 留空时 eframe 会回退到自带的 egui 默认图标并照常调用
+    // setApplicationIconImage；传入空的 IconData 让 eframe 跳过运行时图标设置。
+    if cfg!(target_os = "macos") {
+        viewport = viewport.with_icon(eframe::egui::IconData::default());
+    } else if let Some(icon) = assets::app_icon() {
         viewport = viewport.with_icon(icon);
     }
     if cfg!(target_os = "macos") {
