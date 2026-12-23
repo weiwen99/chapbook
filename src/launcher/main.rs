@@ -23,7 +23,12 @@ fn main() -> eframe::Result<()> {
         .with_max_inner_size([ui::WIDTH, 2400.0])
         .with_resizable(false)
         .with_drag_and_drop(true);
-    if let Some(icon) = assets::app_icon() {
+    // macOS 的 Dock 图标由应用包里的 AppIcon.icon / AppIcon.icns 提供；
+    // eframe 的 with_icon 在 macOS 会调用 NSApplication.setApplicationIconImage，
+    // 用内嵌 PNG 覆盖系统图标并绕过 macOS 26 的图标网格。
+    if !cfg!(target_os = "macos")
+        && let Some(icon) = assets::app_icon()
+    {
         viewport = viewport.with_icon(icon);
     }
     if cfg!(target_os = "macos") {

@@ -25,5 +25,5 @@
 - 书桌、列表视图、网格视图和搜索页的统一顶栏使用独立图形，旁边的 Chapbook 文字保留首页链接。[主题样式](../../assets/chapbook-theme.css)按系统明暗切换图形，屏宽不超过 370 px 时仅保留品牌文字。
 - [浏览页与独立阅读页](../../src/render.rs)通过 `/__/static/brand/` 引用标签页图标。独立阅读页的正文不放标志。网页图形由[程序内嵌](../../src/assets.rs)，[静态路由](../../src/routes.rs)只提供选定的四个文件。
 - [仓库首页](../../README.md)使用横版标志。[发行包](../../.github/workflows/release.yml)里的 README 使用文字标题，离线查看时无需配图。
-- 图形启动器的窗口图标使用应用图标 PNG，Windows EXE 使用[应用图标 ICO](Chapbook-App.ico)，由应用图标 SVG 输出 16、24、32、48、64、128 和 256 像素七档。[构建脚本](../../build.rs)只为启动器链接图标资源。启动器「扉页」界面的横版标志与山水由 SVG 栅格化为位图并内嵌，见 [`src/launcher/assets/README.md`](../../src/launcher/assets/README.md)。
+- 图形启动器在 Linux / Windows 使用应用图标 PNG 作为窗口图标；macOS 不设置运行时图标，直接使用应用包的 Icon Composer 图标。Windows EXE 使用[应用图标 ICO](Chapbook-App.ico)，由应用图标 SVG 输出 16、24、32、48、64、128 和 256 像素七档。[构建脚本](../../build.rs)只为启动器链接图标资源。启动器「扉页」界面的横版标志与山水由 SVG 栅格化为位图并内嵌，见 [`src/launcher/assets/README.md`](../../src/launcher/assets/README.md)。
 - 图形启动器「扉页」首页的浅色界面截图见 [Chapbook-Launcher.png](Chapbook-Launcher.png)。
