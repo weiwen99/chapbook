@@ -90,6 +90,7 @@ jobs:
           if [ "$HAS_MACOS_CERT" = "true" ]; then
             mode="--sign"
           else
+            echo "::warning title=macOS DMG is ad-hoc signed::Configure MACOS_CERTIFICATE and Apple notarization secrets to avoid Gatekeeper blocking."
             mode="--ad-hoc"
           fi
           scripts/package-macos-dmg.sh "$mode" \
