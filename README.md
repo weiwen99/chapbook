@@ -174,8 +174,8 @@ cp target/release/chapbook /usr/local/bin/
 预编译二进制与中文发布说明见 [GitHub Releases](https://github.com/weiwen99/chapbook/releases)。
 macOS Apple Silicon 提供 `Chapbook-<版本>-macos-arm64.dmg`：打开后把 `Chapbook.app` 拖入「应用程序」，
 `chapbook-launcher` 与命令行程序 `chapbook` 都在应用包内。其余平台与命令行单独使用仍可下载压缩包。
-v0.9.1 支持 Linux x86_64（musl）、macOS Apple Silicon 和 Windows x86_64（GNU），版本说明见
-[v0.9.1 发布概要](docs/release-notes-v0.9.1.md)。更新后需重启原有 chapbook 进程。
+v0.9.2 支持 Linux x86_64（musl）、macOS Apple Silicon 和 Windows x86_64（GNU），版本说明见
+[v0.9.2 发布概要](docs/release-notes-v0.9.2.md)。更新后需重启原有 chapbook 进程。
 
 macOS 发布包在配置 Apple Developer ID 证书与公证凭据的 CI 中自动签名并公证；没有凭据时 CI 仍会
 生成仅 ad-hoc 签名的 DMG 用于验收，首次打开可能被 Gatekeeper 拦截。验收时可先把 `Chapbook.app` 拖入
