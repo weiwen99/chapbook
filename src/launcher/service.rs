@@ -23,6 +23,8 @@ pub struct RunningService {
     stopped: bool,
     pub port: u16,
     pub lan_ip: Option<String>,
+    /// 开启客户端验证时本次启动生成的 8 位验证码；关闭时为 `None`。
+    pub verify_code: Option<String>,
 }
 
 /// 启动内嵌服务。`port == None` 表示自动选择空闲端口。
@@ -31,6 +33,7 @@ pub fn start(
     root: PathBuf,
     lan: bool,
     port: Option<u16>,
+    verify: bool,
     wake: impl Fn() + Send + 'static,
 ) -> Result<RunningService, StartFailure> {
     let ip = if lan {
@@ -53,8 +56,16 @@ pub fn start(
         .set_nonblocking(true)
         .map_err(|err| StartFailure::Other(format!("无法配置本地服务监听：{err}")))?;
 
-    let app = chapbook::routes::app(root)
-        .map_err(|err| StartFailure::Other(format!("无法初始化服务：{err}")))?;
+    let (app, verify_code) =
+        chapbook::routes::app_with_options(root, chapbook::routes::AppOptions { verify }).map_err(
+            |err| {
+                if verify {
+                    StartFailure::Other("无法启动客户端验证，请重试。".to_owned())
+                } else {
+                    StartFailure::Other(format!("无法初始化服务：{err}"))
+                }
+            },
+        )?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -99,6 +110,7 @@ pub fn start(
         stopped: false,
         port: local.port(),
         lan_ip,
+        verify_code,
     })
 }
 
@@ -203,7 +215,7 @@ mod tests {
     #[test]
     fn local_service_serves_and_stops() {
         let root = temp_root();
-        let mut service = start(root.path().to_path_buf(), false, None, || {}).unwrap();
+        let mut service = start(root.path().to_path_buf(), false, None, false, || {}).unwrap();
         assert_ne!(service.port, 0);
         assert!(service.try_stopped().is_none());
 
@@ -240,11 +252,31 @@ mod tests {
         let holder = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = holder.local_addr().unwrap().port();
         let root = temp_root();
-        let result = start(root.path().to_path_buf(), false, Some(port), || {});
+        let result = start(root.path().to_path_buf(), false, Some(port), false, || {});
         match result {
             Err(StartFailure::PortInUse { port: reported }) => assert_eq!(reported, port),
             Err(other) => panic!("expected PortInUse, got {other:?}"),
             Ok(_) => panic!("expected bind failure"),
         }
+    }
+
+    #[test]
+    fn verify_codes_are_returned_when_enabled_and_none_when_disabled() {
+        let root = temp_root();
+        let mut plain = start(root.path().to_path_buf(), false, None, false, || {}).unwrap();
+        assert_eq!(plain.verify_code, None);
+        plain.stop().unwrap();
+
+        let mut first = start(root.path().to_path_buf(), false, None, true, || {}).unwrap();
+        let code = first.verify_code.clone().expect("verify code");
+        assert_eq!(code.len(), 8);
+        assert!(code.bytes().all(|b| b.is_ascii_digit()));
+        first.stop().unwrap();
+
+        let mut second = start(root.path().to_path_buf(), false, None, true, || {}).unwrap();
+        let code2 = second.verify_code.clone().expect("verify code");
+        assert_eq!(code2.len(), 8);
+        assert_ne!(code, code2);
+        second.stop().unwrap();
     }
 }

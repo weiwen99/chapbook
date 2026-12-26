@@ -59,6 +59,8 @@ pub fn apply(model: &mut Model) {
                     "~/Documents/山野手记",
                 ),
                 lan: false,
+                verify: false,
+                code: None,
                 port: 51234,
                 local_url: "http://127.0.0.1:51234/".to_owned(),
                 lan_url: None,
@@ -76,6 +78,8 @@ pub fn apply(model: &mut Model) {
                     "~/Documents/山野手记",
                 ),
                 lan: true,
+                verify: false,
+                code: None,
                 port: 51234,
                 local_url: "http://127.0.0.1:51234/".to_owned(),
                 lan_url: Some("http://192.168.1.23:51234/".to_owned()),
@@ -88,6 +92,7 @@ pub fn apply(model: &mut Model) {
             model.draft = super::core::Draft {
                 auto_open_browser: true,
                 lan: false,
+                verify: false,
                 fixed_port: false,
                 port: "8090".to_owned(),
             };
@@ -100,6 +105,7 @@ pub fn apply(model: &mut Model) {
             model.draft = super::core::Draft {
                 auto_open_browser: true,
                 lan: false,
+                verify: false,
                 fixed_port: true,
                 port: "8090".to_owned(),
             };
@@ -112,6 +118,7 @@ pub fn apply(model: &mut Model) {
             model.draft = super::core::Draft {
                 auto_open_browser: true,
                 lan: false,
+                verify: false,
                 fixed_port: true,
                 port: "0".to_owned(),
             };
@@ -128,6 +135,8 @@ pub fn apply(model: &mut Model) {
                     "~/Documents/山野手记",
                 ),
                 lan: false,
+                verify: false,
+                code: None,
                 port: 51234,
                 local_url: "http://127.0.0.1:51234/".to_owned(),
                 lan_url: None,
@@ -135,6 +144,7 @@ pub fn apply(model: &mut Model) {
             model.draft = super::core::Draft {
                 auto_open_browser: false,
                 lan: true,
+                verify: false,
                 fixed_port: true,
                 port: "8090".to_owned(),
             };
@@ -147,6 +157,7 @@ pub fn apply(model: &mut Model) {
             model.draft = super::core::Draft {
                 auto_open_browser: true,
                 lan: true,
+                verify: false,
                 fixed_port: false,
                 port: "8090".to_owned(),
             };
@@ -161,6 +172,18 @@ pub fn apply(model: &mut Model) {
                     "~/Documents/山野手记",
                 ),
                 auto_port: false,
+                verify: false,
+            };
+        }
+        "lan_confirm_verify" => {
+            model.page = Page::LanConfirm {
+                target: folder(
+                    "/Users/weiwen/Documents/山野手记",
+                    "山野手记",
+                    "~/Documents/山野手记",
+                ),
+                auto_port: false,
+                verify: true,
             };
         }
         "port_error" | "error" => {
@@ -198,6 +221,91 @@ pub fn apply(model: &mut Model) {
             model.page = Page::RuntimeError {
                 detail: "服务运行失败：服务任务异常退出。".to_owned(),
             };
+        }
+        "running_local_verify" => {
+            config.recent = vec![recent("/Users/weiwen/Documents/山野手记", 0)];
+            config.verify = true;
+            model.config = config;
+            model.active = Some(Active {
+                folder: folder(
+                    "/Users/weiwen/Documents/山野手记",
+                    "山野手记",
+                    "~/Documents/山野手记",
+                ),
+                lan: false,
+                verify: true,
+                code: Some("02461357".to_owned()),
+                port: 51234,
+                local_url: "http://127.0.0.1:51234/".to_owned(),
+                lan_url: None,
+            });
+            model.page = Page::Running;
+        }
+        "running_lan_verify" => {
+            config.lan = true;
+            config.verify = true;
+            config.recent = vec![recent("/Users/weiwen/Documents/山野手记", 0)];
+            model.config = config;
+            model.active = Some(Active {
+                folder: folder(
+                    "/Users/weiwen/Documents/山野手记",
+                    "山野手记",
+                    "~/Documents/山野手记",
+                ),
+                lan: true,
+                verify: true,
+                code: Some("02461357".to_owned()),
+                port: 51234,
+                local_url: "http://127.0.0.1:51234/".to_owned(),
+                lan_url: Some("http://192.168.1.23:51234/".to_owned()),
+            });
+            model.page = Page::Running;
+        }
+        "running_lan_no_ip_verify" => {
+            config.lan = true;
+            config.verify = true;
+            config.recent = vec![recent("/Users/weiwen/Documents/山野手记", 0)];
+            model.config = config;
+            model.active = Some(Active {
+                folder: folder(
+                    "/Users/weiwen/Documents/山野手记",
+                    "山野手记",
+                    "~/Documents/山野手记",
+                ),
+                lan: true,
+                verify: true,
+                code: Some("02461357".to_owned()),
+                port: 51234,
+                local_url: "http://127.0.0.1:51234/".to_owned(),
+                lan_url: None,
+            });
+            model.page = Page::Running;
+        }
+        "settings_verify_off" => {
+            config.recent = vec![recent("/Users/weiwen/Documents/山野手记", 0)];
+            model.config = config;
+            model.draft = super::core::Draft {
+                auto_open_browser: true,
+                lan: true,
+                verify: false,
+                fixed_port: false,
+                port: "8090".to_owned(),
+            };
+            model.page = Page::Settings;
+            model.previous = Page::Home;
+        }
+        "settings_verify_on" => {
+            config.recent = vec![recent("/Users/weiwen/Documents/山野手记", 0)];
+            model.config = config;
+            model.draft = super::core::Draft {
+                auto_open_browser: true,
+                lan: true,
+                verify: true,
+                fixed_port: false,
+                port: "8090".to_owned(),
+            };
+            model.page = Page::Settings;
+            model.previous = Page::Home;
         }
         _ => {}
     }

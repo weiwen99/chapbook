@@ -15,3 +15,4 @@ pub mod org;
 pub mod render;
 pub mod routes;
 pub mod sort;
+mod verify;

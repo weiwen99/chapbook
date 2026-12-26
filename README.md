@@ -68,16 +68,19 @@ cargo build --release --locked --features launcher --bin chapbook-launcher
 窗口宽 672 pt，浅色/深色随系统切换；点击「选择文件夹…」或把文件夹拖进窗口后开始启动。
 启动器用「扉页」界面呈现首页（最近打开的文件夹）、运行页（地址与访问范围）、启动设置和提示页：
 
-- 访问范围默认「仅限本机」；切到「局域网」并保存后，下次启动任何文件夹都先确认无密码访问警告。
+在「启动设置」中选择「局域网」，需要限制访问时打开「客户端验证」并保存。每次启动文件夹前仍要确认局域网访问。关闭验证时，能连接到这台电脑的人无需密码即可查看和下载文件；开启时，请在运行页分别复制地址和验证码。点「在浏览器中打开」会从本机直接进入。开启验证后，手动打开局域网地址时，即使在同一台电脑上也可能需要验证。
+
+访问范围默认「仅限本机」，客户端验证默认关闭。启动器会记住开关，不保存验证码。运行中修改设置，下次启动服务时才生效；要立即按新设置分享，先停止服务，再重新打开文件夹。
+
 - 端口默认自动；选择固定端口时遇到占用会给出「这次用自动端口」或去设置修改的提示。
 - 关闭窗口或点「停止服务」会优雅停止内嵌服务，等待上限 2 秒；仅关闭浏览器不会停止服务。
-- 自动打开浏览器失败不会阻塞停止，运行页会内联显示错误；「复制地址」把当前地址写入剪贴板。
+- 自动打开浏览器失败不会阻塞停止，运行页会内联显示错误；「复制地址」与「复制验证码」分别把地址与 8 位验证码写入剪贴板。
 
 启动器内嵌与服务端同一个 Router，和 CLI 各自独立，不需要另一个二进制或源码，可单独复制运行。
 它不依赖 Rust、GCC、PowerShell、WSL 或任何外部运行工具；Linux 上需要桌面环境提供 OpenGL 与
 X11/Wayland 运行库（启动时按需加载），文件夹选择框经 xdg-desktop-portal。配置保存在平台标准配置目录的
-`Chapbook/config.json`（Linux 为 `$XDG_CONFIG_HOME/chapbook/config.json`），包含访问范围、固定端口、
-自动打开浏览器和最多 8 条最近目录；缺失或损坏时回退默认值。路径显示沿用网页的转义规则（非法字节显示为
+`Chapbook/config.json`（Linux 为 `$XDG_CONFIG_HOME/chapbook/config.json`），包含访问范围、客户端验证、固定端口、
+自动打开浏览器和最多 8 条最近目录；缺失或损坏时回退默认值（旧配置缺 `verify` 字段按关闭处理）。路径显示沿用网页的转义规则（非法字节显示为
 `\xNN`，不把控制字符直接写入界面）。非 UTF-8 路径本次仍可正常服务，但不写入最近记录，因为 JSON 配置无法
 无损保存它。
 
@@ -199,6 +202,7 @@ Arguments:
 Options:
   -h, --host <HOST>  Bind address [default: 127.0.0.1]
   -p, --port <PORT>  Listen port [default: 8888]
+      --verify       启用客户端验证（回环连接免验证）
       --help         Print help
   -V, --version      Print version
 ```
@@ -208,6 +212,18 @@ Options:
 注意：`-h` 是 `--host` 的短选项，查看帮助请用 `--help`。
 
 日志级别通过 `RUST_LOG` 控制，如 `RUST_LOG=debug chapbook .`。
+
+### 客户端验证
+
+客户端验证默认关闭。`chapbook --verify .` 仍只监听本机回环地址，回环连接免验证。要在可信的局域网中分享当前目录并要求验证，运行：
+
+```sh
+chapbook --host 0.0.0.0 --verify .
+```
+
+服务启动时，终端会在默认的 info 日志里显示一次 8 位验证码。把地址和验证码告诉需要访问的人。非回环访问时，浏览器先显示验证页。输入或粘贴验证码，空格和连字符可以保留。验证通过后，浏览器会继续打开原地址。下载链接会继续下载。连续输错时，请按页面提示稍后重试。
+
+同一浏览器使用 Cookie 记住这次验证，最长 24 小时。更换浏览器、清除 Cookie 或会话失效后需要重新验证。重启服务会更换验证码，旧会话随之失效。通过验证可以查看和下载文件，不会获得写入或「本机打开」权限。HTTP 不加密验证码、会话或文件内容，请只在可信网络中分享。
 
 ## Browsing
 
@@ -280,7 +296,10 @@ cargo build --release
 CHROME_BIN=/path/to/chrome node tests/browser_mode_toggle_toolbar_acceptance.mjs
 CHROME_BIN=/path/to/chrome node tests/browser_tree_async_acceptance.mjs
 CHROME_BIN=/path/to/chrome node tests/browser_pdf_native_open_acceptance.mjs
+CHROME_BIN=/path/to/chrome node tests/browser_client_verify_acceptance.mjs
 ```
+
+客户端验证验收从 Node `os.networkInterfaces()` 选择本机非回环 IPv4 地址访问服务；找不到非回环 IPv4 时脚本输出 skipped 并退出 0（记为未覆盖，不当作通过）。
 
 默认使用 `target/release/chapbook`；可用 `CB_BIN` 指定其他构建产物。三套浏览器验收需使用完整 Google Chrome（`chrome-headless-shell` 不支持 BFCache，PDF/历史用例会失败）：`CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"`。
 

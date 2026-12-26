@@ -40,7 +40,7 @@ Windows 使用 GUI subsystem。启动器按「扉页」设计用 `eframe`/`egui`
 ## CLI
 
 ```
-chapbook [-h|--host <HOST>] [-p|--port <PORT>] <root-directory>
+chapbook [-h|--host <HOST>] [-p|--port <PORT>] [--verify] <root-directory>
 ```
 
 - `-h` 是 `--host`（历史约定），帮助只走 `--help`。**不要**把 `-h` 改回 help。
@@ -48,6 +48,7 @@ chapbook [-h|--host <HOST>] [-p|--port <PORT>] <root-directory>
   传 `-c` 会直接报 unknown argument，这是有意为之。
 - `<root-directory>` 启动时 `canonicalize`，不存在则报错退出。
 - `--host` 默认 `127.0.0.1`；局域网分享必须显式传 `--host 0.0.0.0`。
+- `--verify` 启用客户端验证（帮助文字 `启用客户端验证（回环连接免验证）`），默认关闭；回环连接免验证。
 
 ## 目录结构
 
@@ -77,7 +78,8 @@ src/
   markdown.rs  # comrak 渲染 .md：front matter、HeadingAdapter 锚点/TOC、代码高亮适配器
   office.rs    # anydoc 转换 Office/CSV 为 GFM markdown：格式表（排除 PDF/EPUB）、大小上限
   books/       # EPUB Document / FB2 XML / CBZ 图片页；共享受控 HTML、编码与资源限额（私有）
-  routes.rs    # axum 路由、ResponseMode、fragment/search/native-open 与安全响应出口
+  verify.rs    # 可选客户端验证：一次性验证码、内存会话表、按 IP 限速与 next 清洗（crate 私有）
+  routes.rs    # axum 路由、ResponseMode、fragment/search/native-open、客户端验证门禁与安全响应出口
   assets.rs    # include_str! 内嵌前端资源
 assets/        # materialize.min.css / materialize.min.js（v2.3.3 社区分支，仅保留旧资源 URL 兼容，浏览页面不加载）
                # + chapbook-theme.css（统一浏览壳、书桌布局、列表/网格、预览与移动端主题）
@@ -95,6 +97,7 @@ tests/
   router.rs    # 路由集成测试（渲染/协商/安全）
   books.rs     # 书籍 HTTP 回归（资产/内链/协商/归档和 XML 边界）
   sort.rs      # SortBy 解析测试
+  client_verify.rs # 客户端验证集成测试（门禁/验证页/提交/会话/限速）
 scripts/
   build-macos-dmg.sh   # cargo 构建 + package-macos-dmg.sh 一键打包（--sign/--ad-hoc）
   package-macos-dmg.sh # 打包 Chapbook.app 与 DMG（--sign 签名/公证，--ad-hoc 本地验收）
@@ -250,6 +253,41 @@ scripts/
     FB2/SVG XML 在 DOM 前拒绝内部 DTD subset，并限制 `<`/`=` 字面计数；外部实体 resolver 关闭。
     不解包到磁盘、不缓存、不新增前端解析器；完整页无 JS 可读，fragment 复用现有面板/书桌。
     限额、降级与不支持范围以 [.scratch/book-previews/spec.md](.scratch/book-previews/spec.md) 为准。
+17. 可选客户端验证（默认关闭；CLI `--verify`、启动器 `verify` 布尔；开启时进程启动生成一次性 8 位数字验证码，
+    状态全在 `src/verify.rs` 内存，不写盘，不新增依赖或静态资源）：
+    - 门禁是包住全部路由（含不存在路径）的中间件，仅开启时安装：回环 peer（`ConnectInfo<SocketAddr>` 的
+      `ip().is_loopback()`）免验证；缺失 `ConnectInfo` 视同非回环；请求 `Cookie` 的 `cb_verify` 值命中服务端
+      未过期会话才放行；其余未验证请求只放行 `GET`/`HEAD` 精确 `/__/verify` 与 `/__/static/` 前缀、`POST` 精确
+      `/__/verify`。其他 `GET`/`HEAD` 303 到 `/__/verify?next=<清洗后的原始 path_and_query 再编码>`
+      （保留 `A-Za-z0-9-._~/`，其余 `%HH`；`Cache-Control: no-store`、空体）；其它方法 403 固定纯文本
+      `需要客户端验证。\n`（`text/plain; charset=utf-8`、`no-store`、`nosniff`）。门禁不泄露存在性、目录、
+      验证码或 token。
+    - 验证页：`GET /__/verify` 有效会话 303 到清洗后的 `next`（缺省/非法 `/`）；否则 200 三态页（初始 /
+      401 未通过 `aria-invalid="true"` + `role="alert"` / 429 限速 `role="status"` 且秒数等于 `Retry-After`），
+      标题为 `客户端验证 · Chapbook` / `验证未通过 · Chapbook` / `请稍后重试 · Chapbook`；独立最小 HTML
+      （无 script、无 native token、无目录信息，仅既有 `chapbook-theme.css` 与 `tab_icons` 图标），响应带
+      `Cache-Control: no-store`、`Content-Security-Policy: frame-ancestors 'none'; script-src 'self'`、
+      `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`。`next` 只进入 HTML 转义的隐藏字段：
+      1–2048 字节可见 ASCII（0x21–0x7E）、首字符 `/` 且非 `//`、不含 `\` 与 `#`、路径部分不以 `/__/verify`
+      开头；只解查询/表单编码一次，不二次解码。
+    - `POST /__/verify` 顺序固定：① 只接受 `application/x-www-form-urlencoded`（允许参数），非表单 415
+      `仅接受表单提交。\n`，畸形百分号或非 UTF-8 400 `表单内容无法解析。\n`（先于限速，不计失败）；
+      ② 限速命中 429 + 整数秒 `Retry-After`（向上取整、最小 1），不归一化/不比较码/不计失败，页面保留
+      清洗后的 `next`；③ 归一化（删 ASCII 空白与 `-`，须恰为 8 个 ASCII 数字）后常量时间比较，失败 401
+      并记一次失败，日志仅 `tracing::warn!(peer, "验证失败")`；④ 成功先取新 32 位小写 hex token（随机源
+      失败 500 固定正文 `服务器内部错误。\n` 且状态不变），再移除有效旧 token、清该 IP 计数、写入新会话，
+      303 到清洗后的 `next`，`Set-Cookie: cb_verify=<token>; HttpOnly; Path=/; SameSite=Lax; Max-Age=86400`
+      （无 `Secure`/`Domain`）。
+    - 会话为 `cb_verify` → 到期时刻的内存表：TTL 24 小时、上限 64（插入前清过期，仍满淘汰最早到期），
+      重启全部失效；限速按 IP（缺失 `ConnectInfo` 共用一桶）60 秒窗口，5 次失败后第 6 次起 429 且不延长
+      窗口，成功清零。
+    - 日志：仅 CLI 成功 bind 后按监听范围输出一次启动行（回环 / 非回环文案，码按 `xxxx xxxx` 分组保留前导零），
+      验证码不进入其它日志；失败/限速日志只含对端 IP 与固定文案；启动器不写验证码日志（只显示在运行页，
+      重启换码）。
+    - 关闭（`AppOptions::default()` / `Config.verify == false`）：不生成验证码、无 `/__/verify` 路由与校验层、
+      响应头与基线一致；`/__/verify` 走既有 `/{*path}`（普通根 404；根存在 `__/verify` 条目时按基线服务；
+      POST 405）。验证只授予读取，不授予写入、native-open 或任何其它权限；已验证的非回环客户端仍无 token
+      与本机打开入口，fragment/快照/存储不带 token。
 
 ## 安全不变量
 
@@ -279,6 +317,11 @@ scripts/
 - **native-open**：peer loopback、字面 loopback Host、精确 Origin 和随机 token 四道门缺一不可；
   Form body 只能在前三道门之后解析。Host 白名单是 DNS rebinding 防线，不能依赖 SOP/PNA；
   token 及错误 token 不得写入日志。
+- **客户端验证**：门禁只放行读取（回环免验证、有效 `cb_verify` 会话，或 `/__/verify` 与 `/__/static/*` 的
+  指定方法）；验证码、会话与限速只在进程内存，不写盘、除启动日志行外不进日志；验证页无 script、无 native
+  token、无目录信息；`next` 只接受清洗后的本站相对路径且不二次解码；验证通过不改变 native-open 校验链，
+  已通过验证的非回环客户端仍没有 token（`native_controls_allowed` 仍只认回环 peer + 字面回环 Host）与本机
+  打开入口。
 
 ## 依赖与选型理由
 
@@ -337,6 +380,9 @@ Materialize 前端资源来自 [materializecss/materialize](https://github.com/m
 7. 浏览壳采用统一顶栏与按需预览（[ADR 0005](docs/adr/0005-unified-browse-on-demand-preview.md)）：
    列表/网格不强占分栏，条目菜单由服务端原生 `<details>` 提供，移动端底部菜单与全屏预览是同一语义的响应式形态；
    预览沿用现有 fragment/安全边界，不为状态衔接绕开可信完整页。
+8. 可选客户端验证（默认关闭）采用一次性 8 位数字码、`cb_verify` 会话 cookie 与覆盖全部路由的门禁中间件，
+   会话/限速只在内存，不新增依赖或静态资源；启动器提供开关、验证码行与复制；见
+   [ADR 0006](docs/adr/0006-client-verification.md)。
 
 ## Agent skills
 

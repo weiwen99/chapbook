@@ -25,6 +25,10 @@ pub struct Opts {
     #[arg(value_name = "root-directory", value_parser = parse_root)]
     pub root: PathBuf,
 
+    /// 启用客户端验证（回环连接免验证）
+    #[arg(long = "verify", action = ArgAction::SetTrue)]
+    pub verify: bool,
+
     /// Print help
     #[arg(long = "help", action = ArgAction::Help)]
     pub help: Option<bool>,
@@ -61,5 +65,26 @@ mod tests {
                 Opts::try_parse_from(["chapbook", flag, host, &root_arg()]).expect("parse opts");
             assert_eq!(opts.host, host, "flag {flag}");
         }
+    }
+
+    #[test]
+    fn verify_flag_defaults_false_and_parses_true() {
+        let opts = Opts::try_parse_from(["chapbook", &root_arg()]).expect("parse opts");
+        assert!(!opts.verify);
+        let opts = Opts::try_parse_from(["chapbook", "--verify", &root_arg()]).expect("parse opts");
+        assert!(opts.verify);
+        for (flag, host) in [("-h", "0.0.0.0"), ("--host", "::1")] {
+            let opts = Opts::try_parse_from(["chapbook", flag, host, "--verify", &root_arg()])
+                .expect("parse opts");
+            assert!(opts.verify);
+            assert_eq!(opts.host, host);
+            assert_eq!(opts.port, 8888);
+        }
+        // `-h` 仍是 --host，不是 help；`--verify` 与位置参数次序可互换。
+        let opts =
+            Opts::try_parse_from(["chapbook", "--verify", "--host", "localhost", &root_arg()])
+                .expect("parse opts");
+        assert!(opts.verify);
+        assert_eq!(opts.host, "localhost");
     }
 }

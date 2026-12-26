@@ -492,6 +492,76 @@ fn tab_icons() -> Markup {
     }
 }
 
+/// 客户端验证页的三态视图。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerifyView {
+    Initial,
+    Failed,
+    Limited { retry_after: u64 },
+}
+
+/// 客户端验证页（独立最小 HTML）：不套浏览外壳、不加载脚本、无 token/目录信息。
+/// `next` 由 maud 自动做 HTML 属性转义，只进入隐藏字段。
+pub fn verify_page(view: VerifyView, next: &str) -> String {
+    let (title, describedby, notice, invalid) = match view {
+        VerifyView::Initial => ("客户端验证 · Chapbook", "intro format source", None, false),
+        VerifyView::Failed => (
+            "验证未通过 · Chapbook",
+            "notice intro format source",
+            Some(("alert", "验证未通过，请核对验证码后重试。".to_owned())),
+            true,
+        ),
+        VerifyView::Limited { retry_after } => (
+            "请稍后重试 · Chapbook",
+            "notice intro format source",
+            Some((
+                "status",
+                format!("尝试次数过多，请等 {retry_after} 秒再试。"),
+            )),
+            false,
+        ),
+    };
+    html! {
+        (DOCTYPE)
+        html lang="zh-CN" {
+            head {
+                meta charset="utf-8";
+                (tab_icons())
+                meta name="viewport" content="width=device-width, initial-scale=1.0";
+                title { (title) }
+                link rel="stylesheet" href="/__/static/css/chapbook-theme.css";
+            }
+            body class="cb-verify" {
+                main {
+                    div class="cb-brand" {
+                        span class="cb-brand-mark" aria-hidden="true" {}
+                        "Chapbook"
+                    }
+                    h1 { "客户端验证" }
+                    p id="intro" { "请向分享者索取 8 位验证码。" }
+                    form method="post" action="/__/verify" enctype="application/x-www-form-urlencoded" autocomplete="off" {
+                        input type="hidden" name="next" value=(next);
+                        div class="legend" {
+                            label for="code" { "验证码" }
+                            p id="format" { "可含空格或连字符" }
+                        }
+                        input id="code" name="code" type="text" inputmode="numeric" enterkeyhint="go"
+                            autocomplete="off" autocapitalize="none" spellcheck="false" required
+                            placeholder="8 位数字" aria-describedby=(describedby)
+                            aria-invalid=[invalid.then_some("true")];
+                        @if let Some((role, text)) = &notice {
+                            p id="notice" role=(role) { (text) }
+                        }
+                        button type="submit" { "验证并继续" }
+                    }
+                    p id="source" { "验证码可在主机的启动器或终端中查看。" }
+                }
+            }
+        }
+    }
+    .into_string()
+}
+
 /// 目录/搜索完整页顶栏: 品牌、路径、视图切换、全局搜索、刷新与浏览选项.
 fn topbar(
     q: Option<&str>,
@@ -2356,5 +2426,113 @@ mod tests {
         assert!(!page.contains(r#"class="cb-extra""#), "{page}");
         assert!(page.contains(r#"id="cb-view-grid""#), "{page}");
         assert!(page.contains(r#"data-cb-action="native""#), "{page}");
+    }
+}
+
+#[cfg(test)]
+mod verify_page_tests {
+    use super::*;
+
+    #[test]
+    fn initial_verify_page_structure_and_headers_markup() {
+        let page = verify_page(VerifyView::Initial, "/");
+        assert!(page.starts_with("<!DOCTYPE html>"));
+        assert!(page.contains(r#"<html lang="zh-CN">"#));
+        assert!(page.contains(r#"<meta charset="utf-8">"#));
+        assert!(
+            page.contains(r#"name="viewport" content="width=device-width, initial-scale=1.0""#)
+        );
+        assert!(page.contains("<title>客户端验证 · Chapbook</title>"));
+        assert!(page.contains(r#"<body class="cb-verify">"#));
+        assert!(
+            page.contains(r#"<link rel="stylesheet" href="/__/static/css/chapbook-theme.css">"#)
+        );
+        assert!(page.contains("/__/static/brand/favicon-32.png"));
+        assert!(page.contains("/__/static/brand/favicon.svg"));
+        assert_eq!(page.matches("<h1>").count(), 1);
+        assert!(page.contains("<h1>客户端验证</h1>"));
+        assert!(page.contains(r#"<p id="intro">请向分享者索取 8 位验证码。</p>"#));
+        assert!(page.contains(r#"<form method="post" action="/__/verify" enctype="application/x-www-form-urlencoded" autocomplete="off">"#));
+        assert!(page.contains(r#"<input type="hidden" name="next" value="/">"#));
+        assert!(page.contains(r#"<label for="code">验证码</label>"#));
+        assert!(page.contains(r#"<p id="format">可含空格或连字符</p>"#));
+        assert!(
+            page.contains(
+                r#"id="code" name="code" type="text" inputmode="numeric" enterkeyhint="go""#
+            ) || page.contains("id=\"code\"")
+        );
+        for needle in [
+            r#"inputmode="numeric""#,
+            r#"enterkeyhint="go""#,
+            r#"autocomplete="off""#,
+            r#"autocapitalize="none""#,
+            r#"spellcheck="false""#,
+            " required",
+            r#"placeholder="8 位数字""#,
+            r#"aria-describedby="intro format source""#,
+        ] {
+            assert!(page.contains(needle), "missing {needle}");
+        }
+        assert!(!page.contains("aria-invalid"));
+        assert!(!page.contains("id=\"notice\""));
+        assert!(!page.contains("autofocus"));
+        assert!(!page.contains("maxlength"));
+        assert!(page.contains(r#"<button type="submit">验证并继续</button>"#));
+        assert!(page.contains(r#"<p id="source">验证码可在主机的启动器或终端中查看。</p>"#));
+        assert!(!page.contains("<script"));
+        assert!(!page.contains("cb-native-open-token"));
+        assert!(!page.contains("chapbook-browser.js"));
+        assert!(!page.contains("/__/static/js/"));
+        let order = [
+            "cb-brand",
+            "<h1>",
+            "id=\"intro\"",
+            "<form",
+            "id=\"code\"",
+            "type=\"submit\"",
+            "id=\"source\"",
+        ];
+        let mut last = 0;
+        for needle in order {
+            let at = page.find(needle).expect(needle);
+            assert!(at >= last, "{needle} out of order");
+            last = at;
+        }
+    }
+
+    #[test]
+    fn failed_and_limited_verify_pages_carry_feedback_states() {
+        let failed = verify_page(VerifyView::Failed, "/next");
+        assert!(failed.contains("<title>验证未通过 · Chapbook</title>"));
+        assert!(failed.contains(r#"aria-describedby="notice intro format source""#));
+        assert!(failed.contains(r#"aria-invalid="true""#));
+        assert!(
+            failed.contains(r#"<p id="notice" role="alert">验证未通过，请核对验证码后重试。</p>"#)
+        );
+        assert!(failed.contains(r#"<input type="hidden" name="next" value="/next">"#));
+        assert!(!failed.contains(" autofocus"));
+        assert!(!failed.contains(" value=\"0"));
+
+        let limited = verify_page(VerifyView::Limited { retry_after: 30 }, "/deep/a?x=1");
+        assert!(limited.contains("<title>请稍后重试 · Chapbook</title>"));
+        assert!(limited.contains(r#"aria-describedby="notice intro format source""#));
+        assert!(!limited.contains("aria-invalid"));
+        assert!(
+            limited.contains(r#"<p id="notice" role="status">尝试次数过多，请等 30 秒再试。</p>"#)
+        );
+        assert!(limited.contains(r#"<input type="hidden" name="next" value="/deep/a?x=1">"#));
+    }
+
+    #[test]
+    fn next_is_escaped_only_inside_hidden_attribute() {
+        let next = "/a\"><b>";
+        let page = verify_page(VerifyView::Initial, next);
+        assert!(
+            page.contains(r#"<input type="hidden" name="next" value="/a&quot;&gt;&lt;b&gt;">"#)
+        );
+        assert!(!page.contains("<b>"));
+        assert!(!page.contains(next));
+        assert!(!page.contains(&next.replace('"', "")));
+        assert_eq!(page.matches("/a&quot;&gt;&lt;b&gt;").count(), 1);
     }
 }

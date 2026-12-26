@@ -15,9 +15,9 @@ use eframe::egui::{
     TextureHandle, Ui, Vec2, pos2, vec2,
 };
 
-use super::app::{LauncherApp, Toast};
+use super::app::{CopyTarget, LauncherApp, Toast};
 use super::assets::Assets;
-use super::core::{Folder, Intent, Model, Page, relative_day_label};
+use super::core::{Folder, Intent, Model, Page, relative_day_label, scope_label};
 use super::fonts;
 use chapbook::meta;
 
@@ -124,6 +124,9 @@ const COVER_COLORS: [Color32; 3] = [
 const WARNING_BOLD: &str = "无需密码。";
 const WARNING_BODY: &str =
     " 能连接到这台电脑的其他人可以查看和下载该文件夹中的文件。请只在可信网络中开启。";
+const WARNING_VERIFY_BOLD: &str = "需要验证码。";
+const WARNING_VERIFY_BODY: &str =
+    " 通过局域网地址访问时，验证后可查看和下载文件。连接未加密，请只在可信网络中使用。";
 
 pub fn configure_style(ctx: &egui::Context) {
     ctx.set_theme(egui::ThemePreference::System);
@@ -323,8 +326,13 @@ pub fn render(app: &mut LauncherApp, ui: &mut Ui) {
     let theme = Theme::new(app.theme_dark);
     let mac = MAC;
     let mut actions: Vec<Intent> = Vec::new();
-    let browser_error = app.browser_error().map(str::to_owned);
-    let copied_active = app.copied_until.is_some_and(|until| Instant::now() < until);
+    let browser_error = app
+        .browser_error()
+        .map(|(error, auto)| (error.to_owned(), auto));
+    let copied = app
+        .copied
+        .filter(|copied| Instant::now() < copied.until)
+        .map(|copied| copied.target);
 
     handle_shortcuts(&ctx, &app.model, &mut actions);
 
@@ -356,14 +364,18 @@ pub fn render(app: &mut LauncherApp, ui: &mut Ui) {
             Page::Running => draw_running_page(
                 &mut c,
                 model,
-                browser_error.as_deref(),
-                copied_active,
+                browser_error
+                    .as_ref()
+                    .map(|(error, auto)| (error.as_str(), *auto)),
+                copied,
                 &mut actions,
             ),
             Page::Settings => {
                 draw_settings_page(&mut c, model, model.active.is_some(), &mut actions)
             }
-            Page::LanConfirm { target, .. } => draw_lan_confirm(&mut c, target, &mut actions),
+            Page::LanConfirm { target, verify, .. } => {
+                draw_lan_confirm(&mut c, target, *verify, &mut actions)
+            }
             Page::PortError { target, port, .. } => {
                 draw_port_error(&mut c, target, *port, &mut actions)
             }
@@ -451,8 +463,15 @@ pub fn initial_height_for_model(model: &Model, mac: bool) -> f32 {
             197.0 + 13.0 + 34.0 + rows + 16.0 + 51.0
         }
         Page::Running => {
+            let active = model.active.as_ref();
             let mut h: f32 = 30.0 + 21.0 + 24.0 + 60.0 + 27.0 + 19.5 + 8.0 + 52.0;
-            if model.active.as_ref().is_some_and(|a| a.lan) {
+            if active.is_some_and(|a| a.lan && a.lan_url.is_none()) {
+                h += LINE_SMALL;
+            }
+            if active.is_some_and(|a| a.verify) {
+                h += 53.0;
+            }
+            if active.is_some_and(|a| a.lan) {
                 h += 16.0 + warn;
             }
             h += 23.0 + 39.0;
@@ -460,6 +479,7 @@ pub fn initial_height_for_model(model: &Model, mac: bool) -> f32 {
         }
         Page::Settings => {
             let mut h: f32 = 18.0 + 29.7 + 16.0 + 70.0;
+            h += 70.0;
             if model.draft.lan {
                 h += warn + 10.0;
             }
@@ -869,16 +889,14 @@ fn segmented_right(
     (clicked, total)
 }
 
-fn toggle_right(c: &mut Canvas, id: &str, right: f32, center_y: f32, on: bool) -> bool {
+fn toggle_right(c: &mut Canvas, id: &str, right: f32, center_y: f32, on: bool, name: &str) -> bool {
     let w = 38.0;
     let h = 23.0;
     let rect = c.prect(right - w, center_y - h / 2.0, w, h);
     let response = c
         .interact(id, rect, Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Switch, true, on, "启动后自动打开浏览器")
-    });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, on, name));
     let track = if on { c.theme.primary } else { c.theme.sub };
     c.p.rect_filled(rect, 11.5, track);
     let knob_x = if on {
@@ -1238,10 +1256,11 @@ fn draw_home_footer(c: &mut Canvas, y: f32, model: &Model, actions: &mut Vec<Int
     c.line(0.0, y, WIDTH, theme.line, 1.0);
     let center_y = y + 51.0 / 2.0;
     let lan = model.config.lan;
-    let (scope_text, scope_color, scope_icon) = if lan {
-        ("局域网 · 无密码", theme.alert, &c.assets.icon_net)
+    let scope_text = scope_label(lan, model.config.verify);
+    let (scope_color, scope_icon) = if lan {
+        (theme.alert, &c.assets.icon_net)
     } else {
-        ("仅限本机", theme.sub, &c.assets.icon_lock)
+        (theme.sub, &c.assets.icon_lock)
     };
     let (scope_resp, scope_w) = flat_button(
         c,
@@ -1311,8 +1330,8 @@ fn draw_home_footer(c: &mut Canvas, y: f32, model: &Model, actions: &mut Vec<Int
 fn draw_running_page(
     c: &mut Canvas,
     model: &Model,
-    browser_error: Option<&str>,
-    copied_active: bool,
+    browser_error: Option<(&str, bool)>,
+    copied: Option<CopyTarget>,
     actions: &mut Vec<Intent>,
 ) -> f32 {
     let Some(active) = model.active.as_ref() else {
@@ -1404,8 +1423,30 @@ fn draw_running_page(
         f32::INFINITY,
         1,
     );
-    y += label_lh + 8.0;
-    let card_rect = c.prect(pad_x, y, WIDTH - 2.0 * pad_x, 52.0);
+    y += label_lh;
+    if active.lan && active.lan_url.is_none() {
+        c.text_at(
+            pad_x,
+            y,
+            "未找到局域网地址，当前显示的是本机地址。",
+            fonts::regular(),
+            13.0,
+            theme.sub,
+            LINE_SMALL,
+            f32::INFINITY,
+            1,
+        );
+        y += LINE_SMALL;
+    }
+    y += 8.0;
+
+    let card_w = WIDTH - 2.0 * pad_x;
+    let card_h = if active.verify {
+        52.0 + 1.0 + 52.0
+    } else {
+        52.0
+    };
+    let card_rect = c.prect(pad_x, y, card_w, card_h);
     c.p.rect(
         card_rect,
         9.0,
@@ -1425,17 +1466,18 @@ fn draw_running_page(
     c.p.galley(
         pos2(
             card_rect.left() + 17.0,
-            card_rect.center().y - url_galley.size().y / 2.0,
+            card_rect.top() + 26.0 - url_galley.size().y / 2.0,
         ),
         url_galley,
         theme.text,
     );
-    let copy_label = if copied_active {
+    let copied_address = copied == Some(CopyTarget::Address);
+    let copy_label = if copied_address {
         "已复制"
     } else {
         "复制地址"
     };
-    let copy_icon = if copied_active {
+    let copy_icon = if copied_address {
         &c.assets.icon_check
     } else {
         &c.assets.icon_copy
@@ -1459,24 +1501,132 @@ fn draw_running_page(
     if copy_resp.clicked() {
         actions.push(Intent::CopyAddress);
     }
-    y += 52.0;
+
+    if active.verify {
+        // 地址行下 1 pt 发丝线 + 52 pt 验证码行：标签、四位一组等宽码、提示、复制验证码。
+        c.line(
+            pad_x + 16.0,
+            y + 52.0,
+            pad_x + card_w - 16.0,
+            theme.line,
+            1.0,
+        );
+        let row_center_page_y = y + 52.0 + 1.0 + 26.0;
+        let row_center_screen_y = card_rect.top() + 52.0 + 1.0 + 26.0;
+        let inner_left = card_rect.left() + 17.0;
+        let code_label = c.galley(
+            "验证码",
+            fonts::regular(),
+            13.0,
+            theme.sub,
+            LINE_SMALL,
+            f32::INFINITY,
+            1,
+        );
+        c.p.galley(
+            pos2(inner_left, row_center_screen_y - code_label.size().y / 2.0),
+            code_label.clone(),
+            theme.sub,
+        );
+        let code_text = grouped_code(active.code.as_deref().unwrap_or(""));
+        let code_galley = c.galley_spaced(
+            &code_text,
+            fonts::mono_semibold(),
+            20.0,
+            theme.text,
+            30.0,
+            f32::INFINITY,
+            1,
+            1.0,
+        );
+        let code_x = inner_left + code_label.size().x + 14.0;
+        c.p.galley(
+            pos2(code_x, row_center_screen_y - code_galley.size().y / 2.0),
+            code_galley.clone(),
+            theme.text,
+        );
+        let hint_text = if active.lan {
+            "重启服务后更换"
+        } else {
+            "本机地址免验证"
+        };
+        let hint = c.galley(
+            hint_text,
+            fonts::regular(),
+            13.0,
+            theme.sub,
+            LINE_SMALL,
+            f32::INFINITY,
+            1,
+        );
+        let hint_x = code_x + code_galley.size().x + 14.0;
+        c.p.galley(
+            pos2(hint_x, row_center_screen_y - hint.size().y / 2.0),
+            hint,
+            theme.sub,
+        );
+        let copied_code = copied == Some(CopyTarget::VerifyCode);
+        let code_copy_label = if copied_code {
+            "已复制"
+        } else {
+            "复制验证码"
+        };
+        let code_copy_icon = if copied_code {
+            &c.assets.icon_check
+        } else {
+            &c.assets.icon_copy
+        };
+        let (code_copy_resp, _) = flat_button(
+            c,
+            "copy-verify-code",
+            0.0,
+            row_center_page_y,
+            code_copy_label,
+            Some(code_copy_icon),
+            17.0,
+            14.0,
+            LINE_BODY,
+            theme.green,
+            false,
+            Some(card_rect.right() - 11.0),
+            (8.0, 6.0),
+        );
+        if code_copy_resp.clicked() {
+            actions.push(Intent::CopyVerifyCode);
+        }
+    }
+    y += card_h;
 
     if active.lan {
         y += 16.0;
+        let (bold, body) = if active.verify {
+            (WARNING_VERIFY_BOLD, WARNING_VERIFY_BODY)
+        } else {
+            (WARNING_BOLD, WARNING_BODY)
+        };
         y += warning_box(
             c,
             pad_x,
             y,
             WIDTH - 2.0 * pad_x,
-            WARNING_BOLD,
-            WARNING_BODY,
+            bold,
+            body,
             theme.tint,
             theme.alert,
         );
     }
-    if let Some(err) = browser_error {
+    if let Some((err, auto)) = browser_error {
         y += 16.0;
-        let text = format!("无法自动打开浏览器：{err}。请复制上面的地址手动打开。");
+        let text = if active.verify {
+            let verb = if auto {
+                "无法自动打开浏览器"
+            } else {
+                "无法打开浏览器"
+            };
+            format!("{verb}，请在本机浏览器中打开 {}。", active.local_url)
+        } else {
+            format!("无法自动打开浏览器：{err}。请复制上面的地址手动打开。")
+        };
         y += plain_warning_box(
             c,
             pad_x,
@@ -1528,6 +1678,15 @@ fn draw_running_page(
 
     draw_running_footer(c, run_h, actions);
     run_h + 59.0
+}
+
+/// 验证码显示形式：四位一组空格分隔（保留前导零）；非 8 位原样显示。
+fn grouped_code(code: &str) -> String {
+    if code.len() == 8 && code.bytes().all(|byte| byte.is_ascii_digit()) {
+        format!("{} {}", &code[..4], &code[4..])
+    } else {
+        code.to_owned()
+    }
 }
 
 fn draw_running_footer(c: &mut Canvas, y: f32, actions: &mut Vec<Intent>) {
@@ -1618,18 +1777,36 @@ fn draw_settings_page(
     }
     y += row_h;
 
+    c.line(pad_x, y, pad_x + content_w, theme.line, 1.0);
+    let verify_hint = if !model.draft.lan {
+        "仅限本机时，无需输入验证码。"
+    } else if model.draft.verify {
+        "打开局域网地址时，先输入 8 位验证码。"
+    } else {
+        "开启后，打开局域网地址需先验证。"
+    };
+    draw_setting_labels(c, pad_x, y, row_h, "客户端验证", verify_hint);
+    if toggle_right(
+        c,
+        "toggle-verify",
+        672.0 - pad_x,
+        y + row_h / 2.0,
+        model.draft.verify,
+        "客户端验证",
+    ) {
+        model.draft.verify = !model.draft.verify;
+        c.ui.ctx().request_repaint();
+    }
+    y += row_h;
+
     let mut after_warning = false;
     if model.draft.lan {
-        y += warning_box(
-            c,
-            pad_x,
-            y,
-            content_w,
-            WARNING_BOLD,
-            WARNING_BODY,
-            theme.tint,
-            theme.alert,
-        );
+        let (bold, body) = if model.draft.verify {
+            (WARNING_VERIFY_BOLD, WARNING_VERIFY_BODY)
+        } else {
+            (WARNING_BOLD, WARNING_BODY)
+        };
+        y += warning_box(c, pad_x, y, content_w, bold, body, theme.tint, theme.alert);
         y += 10.0;
         after_warning = true;
     }
@@ -1719,6 +1896,7 @@ fn draw_settings_page(
         672.0 - pad_x,
         y + row_h / 2.0,
         model.draft.auto_open_browser,
+        "启动后自动打开浏览器",
     ) {
         model.draft.auto_open_browser = !model.draft.auto_open_browser;
         c.ui.ctx().request_repaint();
@@ -1933,7 +2111,12 @@ fn cancel_button(
     w
 }
 
-fn draw_lan_confirm(c: &mut Canvas, target: &Folder, actions: &mut Vec<Intent>) -> f32 {
+fn draw_lan_confirm(
+    c: &mut Canvas,
+    target: &Folder,
+    verify: bool,
+    actions: &mut Vec<Intent>,
+) -> f32 {
     let theme = c.theme;
     let title = "允许局域网访问这个文件夹？";
     let (layout, title_g, body_g) = sheet_header(c, title, &target.display);
@@ -1941,13 +2124,18 @@ fn draw_lan_confirm(c: &mut Canvas, target: &Folder, actions: &mut Vec<Intent>) 
     let pad_x = 36.0;
     let content_w = WIDTH - 2.0 * pad_x;
     let warning_y = layout.body_y + body_g.size().y + 20.0;
+    let (bold, body) = if verify {
+        (WARNING_VERIFY_BOLD, WARNING_VERIFY_BODY)
+    } else {
+        (WARNING_BOLD, WARNING_BODY)
+    };
     let warn_h = warning_box(
         c,
         pad_x,
         warning_y,
         content_w,
-        WARNING_BOLD,
-        WARNING_BODY,
+        bold,
+        body,
         theme.tint,
         theme.alert,
     );

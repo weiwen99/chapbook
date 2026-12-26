@@ -20,10 +20,26 @@ pub struct Toast {
     pub until: Instant,
 }
 
+/// 最近一次复制反馈的目标（地址 / 验证码）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyTarget {
+    Address,
+    VerifyCode,
+}
+
+/// 复制反馈记录：目标与截止时刻（1.8 秒）。
+#[derive(Clone, Copy, Debug)]
+pub struct Copied {
+    pub target: CopyTarget,
+    pub until: Instant,
+}
+
 struct BrowserState {
     receiver: Option<Receiver<Result<(), String>>>,
     busy: bool,
     pub error: Option<String>,
+    /// 最近一次打开尝试是否由自动打开（`Effect::OpenUrl`）发起。
+    auto: bool,
 }
 
 impl BrowserState {
@@ -32,6 +48,7 @@ impl BrowserState {
             receiver: None,
             busy: false,
             error: None,
+            auto: false,
         }
     }
 
@@ -67,7 +84,7 @@ pub struct LauncherApp {
     service: Option<RunningService>,
     browser: BrowserState,
     pub toast: Option<Toast>,
-    pub copied_until: Option<Instant>,
+    pub copied: Option<Copied>,
     pub recent_scroll: f32,
     pub last_height: Option<f32>,
     pub theme_dark: bool,
@@ -116,7 +133,7 @@ impl LauncherApp {
             service: None,
             browser: BrowserState::new(),
             toast: None,
-            copied_until: None,
+            copied: None,
             recent_scroll: 0.0,
             last_height: None,
             theme_dark,
@@ -129,8 +146,11 @@ impl LauncherApp {
         app
     }
 
-    pub fn browser_error(&self) -> Option<&str> {
-        self.browser.error.as_deref()
+    pub fn browser_error(&self) -> Option<(&str, bool)> {
+        self.browser
+            .error
+            .as_deref()
+            .map(|error| (error, self.browser.auto))
     }
 
     pub fn notify(&mut self, text: impl Into<String>) {
@@ -150,7 +170,7 @@ impl LauncherApp {
         if let Some(detail) = stopped {
             self.service.take();
             self.browser.error = None;
-            self.copied_until = None;
+            self.copied = None;
             if !self.model.abort_service(detail.clone()) {
                 self.model.page = Page::RuntimeError { detail };
             }
@@ -218,15 +238,30 @@ impl LauncherApp {
             Intent::OpenBrowser => {
                 if let Some(active) = self.model.active.as_ref() {
                     let url = active.browser_url().to_owned();
-                    self.open_browser_url(url, ctx);
+                    self.open_browser_url(url, false, ctx);
                 }
             }
             Intent::CopyAddress => {
                 if let Some(active) = self.model.active.as_ref() {
                     let url = active.shown_url().to_owned();
                     ctx.copy_text(url);
-                    self.copied_until = Some(Instant::now() + Duration::from_millis(1800));
+                    self.copied = Some(Copied {
+                        target: CopyTarget::Address,
+                        until: Instant::now() + Duration::from_millis(1800),
+                    });
                     self.notify("已复制地址");
+                }
+            }
+            Intent::CopyVerifyCode => {
+                if let Some(active) = self.model.active.as_ref()
+                    && let Some(code) = active.code.as_deref()
+                {
+                    ctx.copy_text(code.replace(' ', ""));
+                    self.copied = Some(Copied {
+                        target: CopyTarget::VerifyCode,
+                        until: Instant::now() + Duration::from_millis(1800),
+                    });
+                    self.notify("已复制验证码");
                 }
             }
         }
@@ -252,17 +287,23 @@ impl LauncherApp {
         for effect in effects {
             match effect {
                 Effect::StartService(request) => {
-                    self.start_service(request.folder, request.lan, request.port, ctx);
+                    self.start_service(
+                        request.folder,
+                        request.lan,
+                        request.port,
+                        request.verify,
+                        ctx,
+                    );
                 }
                 Effect::StopService => {
                     if let Some(mut service) = self.service.take() {
                         let _ = service.stop();
                     }
                     self.browser.error = None;
-                    self.copied_until = None;
+                    self.copied = None;
                 }
                 Effect::OpenUrl(url) => {
-                    self.open_browser_url(url, ctx);
+                    self.open_browser_url(url, true, ctx);
                 }
                 Effect::SaveConfig => {
                     self.save_config();
@@ -271,24 +312,32 @@ impl LauncherApp {
         }
     }
 
-    fn start_service(&mut self, folder: Folder, lan: bool, port: Option<u16>, ctx: &Context) {
+    fn start_service(
+        &mut self,
+        folder: Folder,
+        lan: bool,
+        port: Option<u16>,
+        verify: bool,
+        ctx: &Context,
+    ) {
         if let Some(mut old) = self.service.take() {
             let _ = old.stop();
         }
         self.browser.error = None;
-        self.copied_until = None;
+        self.copied = None;
         let wake_ctx = ctx.clone();
-        let result = service::start(folder.path.clone(), lan, port, move || {
+        let result = service::start(folder.path.clone(), lan, port, verify, move || {
             wake_ctx.request_repaint();
         });
         match result {
             Ok(service) => {
                 let port = service.port;
                 let lan_ip = service.lan_ip.clone();
+                let verify_code = service.verify_code.clone();
                 self.service = Some(service);
-                let effects = self
-                    .model
-                    .service_started(port, now_unix(), lan_ip.as_deref());
+                let effects =
+                    self.model
+                        .service_started(port, now_unix(), lan_ip.as_deref(), verify_code);
                 self.process_effects(effects, ctx);
             }
             Err(failure) => {
@@ -301,7 +350,7 @@ impl LauncherApp {
         }
     }
 
-    fn open_browser_url(&mut self, url: String, ctx: &Context) {
+    fn open_browser_url(&mut self, url: String, auto: bool, ctx: &Context) {
         if self.browser.busy {
             return;
         }
@@ -309,6 +358,7 @@ impl LauncherApp {
         self.browser.receiver = Some(rx);
         self.browser.busy = true;
         self.browser.error = None;
+        self.browser.auto = auto;
         let ctx = ctx.clone();
         let result = std::thread::Builder::new()
             .name("chapbook-browser".to_owned())
@@ -404,10 +454,10 @@ impl eframe::App for LauncherApp {
             self.toast = None;
         }
         if self
-            .copied_until
-            .is_some_and(|until| Instant::now() >= until)
+            .copied
+            .is_some_and(|copied| Instant::now() >= copied.until)
         {
-            self.copied_until = None;
+            self.copied = None;
             ctx.request_repaint();
         }
         if let Some(toast) = self.toast.as_ref() {
@@ -416,8 +466,8 @@ impl eframe::App for LauncherApp {
                 ctx.request_repaint_after(remaining);
             }
         }
-        if let Some(until) = self.copied_until {
-            let remaining = until.saturating_duration_since(Instant::now());
+        if let Some(copied) = self.copied {
+            let remaining = copied.until.saturating_duration_since(Instant::now());
             if !remaining.is_zero() {
                 ctx.request_repaint_after(remaining);
             }

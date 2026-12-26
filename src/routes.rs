@@ -5,12 +5,14 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::body::Body;
 use axum::extract::path::ErrorKind;
 use axum::extract::rejection::{ExtensionRejection, PathRejection};
 use axum::extract::{ConnectInfo, Form, FromRequest, Path as AxumPath, Query, State};
-use axum::http::{HeaderMap, HeaderValue, Request, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Uri, header};
+use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -24,6 +26,8 @@ use crate::meta::{
     content_disposition, display_path_markup, display_path_text, encode_relative_path,
     escape_os_name,
 };
+use crate::render::VerifyView;
+use crate::verify::{self, VerifyState};
 use crate::{assets, books, highlight, listing, markdown, office, org, render, sort::SortBy};
 
 #[derive(Clone)]
@@ -42,18 +46,48 @@ struct AppState {
     token: String,
     /// 本机打开执行器 (生产 PlatformOpener; 测试注入 RecordingOpener/FailingOpener).
     opener: Arc<dyn OpenWith>,
+    /// 可选客户端验证状态；`None` 时与基线完全一致（无校验层、无 /__/verify 路由）。
+    verify: Option<Arc<VerifyState>>,
 }
 
-/// 元信息 API / 搜索 / native-open / 静态资源与文件服务路由.
+/// 路由构造选项。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AppOptions {
+    pub verify: bool,
+}
+
+/// 元信息 API / 搜索 / native-open / 静态资源与文件服务路由 (客户端验证关闭).
 pub fn app(root: PathBuf) -> io::Result<Router> {
+    let (app, _) = app_with_options(root, AppOptions::default())?;
+    Ok(app)
+}
+
+/// 带选项的路由构造：`verify == true` 时生成一次性验证码并安装验证页/校验层，
+/// 返回生成的 8 位数字验证码；关闭时返回 `None` 且路由与基线完全一致。
+pub fn app_with_options(
+    root: PathBuf,
+    options: AppOptions,
+) -> io::Result<(Router, Option<String>)> {
     let token = generate_token()?;
+    let (verify, code) = if options.verify {
+        let state = VerifyState::new()?;
+        let code = state.code().to_owned();
+        (Some(Arc::new(state)), Some(code))
+    } else {
+        (None, None)
+    };
     let opener: Arc<dyn OpenWith> = Arc::new(PlatformOpener);
-    Ok(app_with(root, token, opener))
+    Ok((app_with(root, token, opener, verify), code))
 }
 
 /// 私有状态装配: 唯一以 AppState 构造 Router 的入口; 同时创建搜索并发门
 /// (Semaphore(1)). 私有 — 不对外暴露 gate/opener/token 等测试适配能力.
-fn app_with(root: PathBuf, token: String, opener: Arc<dyn OpenWith>) -> Router {
+fn app_with(
+    root: PathBuf,
+    token: String,
+    opener: Arc<dyn OpenWith>,
+    verify: Option<Arc<VerifyState>>,
+) -> Router {
     let state = AppState {
         root,
         search_gate: Arc::new(Semaphore::new(1)),
@@ -61,8 +95,9 @@ fn app_with(root: PathBuf, token: String, opener: Arc<dyn OpenWith>) -> Router {
         page_gate: Arc::new(Semaphore::new(2)),
         token,
         opener,
+        verify: verify.clone(),
     };
-    Router::new()
+    let mut router = Router::new()
         .route("/__/status", get(status))
         .route("/__/search", get(serve_search))
         .route("/__/native-open", post(native_open))
@@ -71,12 +106,22 @@ fn app_with(root: PathBuf, token: String, opener: Arc<dyn OpenWith>) -> Router {
         .route("/__/tree", get(serve_tree))
         .route("/__/tree/{*path}", get(serve_tree))
         .route("/", get(serve_path))
-        .route("/{*path}", get(serve_path))
-        .with_state(state)
+        .route("/{*path}", get(serve_path));
+    if let Some(verify_state) = verify {
+        router = router
+            .route("/__/verify", get(verify_page).post(verify_submit))
+            .layer(middleware::from_fn_with_state(verify_state, verify_gate));
+    }
+    router.with_state(state)
 }
 
 /// 启动时从系统安全随机源读取 16 字节; 失败则拒绝启动, 不降级为弱 token.
 fn generate_token() -> io::Result<String> {
+    random_hex_token()
+}
+
+/// 16 字节系统随机数的 32 位小写 hex；native-open token 与会话 token 共用。
+pub(crate) fn random_hex_token() -> io::Result<String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -278,6 +323,233 @@ async fn native_open(
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
+}
+
+const VERIFY_COOKIE: &str = "cb_verify";
+const VERIFY_FORBIDDEN_BODY: &str = "需要客户端验证。\n";
+const VERIFY_UNSUPPORTED_MEDIA_BODY: &str = "仅接受表单提交。\n";
+const VERIFY_BAD_FORM_BODY: &str = "表单内容无法解析。\n";
+const VERIFY_INTERNAL_BODY: &str = "服务器内部错误。\n";
+/// 与既有 Form 提取的默认请求体上限一致。
+const VERIFY_FORM_BODY_LIMIT: usize = 2 * 1024 * 1024;
+
+/// 可选客户端验证校验层：回环 peer 免验证；有效会话放行；仅 `/__/verify`
+/// 与 `/__/static/` 对未验证客户端开放 GET/HEAD，POST 仅 `/__/verify`。
+/// 未验证的其它 GET/HEAD 303 到验证页（`next` 为清洗编码后的原始目标）；
+/// 其余方法一律 403 固定纯文本（不泄露路径/目录/token）。
+async fn verify_gate(
+    State(verify_state): State<Arc<VerifyState>>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let now = Instant::now();
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| addr.ip());
+    if peer.is_some_and(|ip| ip.is_loopback()) {
+        return next.run(request).await;
+    }
+    if let Some(token) = cookie_value(request.headers(), VERIFY_COOKIE)
+        && verify_state.session_valid(&token, now)
+    {
+        return next.run(request).await;
+    }
+    let method = request.method().clone();
+    let path = request.uri().path();
+    let allowed = match method {
+        Method::GET | Method::HEAD => path == "/__/verify" || path.starts_with("/__/static/"),
+        Method::POST => path == "/__/verify",
+        _ => false,
+    };
+    if allowed {
+        return next.run(request).await;
+    }
+    match method {
+        Method::GET | Method::HEAD => {
+            let raw = request
+                .uri()
+                .path_and_query()
+                .map(|path_and_query| path_and_query.as_str())
+                .unwrap_or("/");
+            let target = verify::sanitize_next(raw);
+            let location = format!("/__/verify?next={}", verify::encode_next_query(&target));
+            see_other_with_location(&location)
+        }
+        _ => verify_text_error(StatusCode::FORBIDDEN, VERIFY_FORBIDDEN_BODY),
+    }
+}
+
+/// `GET /__/verify`：已有有效会话时 303 回 `next`；否则显示验证页。
+async fn verify_page(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
+    let Some(verify_state) = state.verify.as_ref() else {
+        return verify_text_error(StatusCode::INTERNAL_SERVER_ERROR, VERIFY_INTERNAL_BODY);
+    };
+    let raw_next = uri
+        .query()
+        .and_then(|query| verify::parse_form(query.as_bytes()))
+        .and_then(|fields| form_field(&fields, "next").map(str::to_owned))
+        .unwrap_or_else(|| "/".to_owned());
+    let next = verify::sanitize_next(&raw_next);
+    let now = Instant::now();
+    if let Some(token) = cookie_value(&headers, VERIFY_COOKIE)
+        && verify_state.session_valid(&token, now)
+    {
+        return see_other_with_location(&next);
+    }
+    verify_page_response(StatusCode::OK, VerifyView::Initial, &next)
+}
+
+/// `POST /__/verify`：先表单解析（415/400）→ 限速（429）→ 归一化比较；
+/// 正确则发新会话 cookie 并 303 回清洗后的 `next`，错误 401 记一次失败。
+async fn verify_submit(State(state): State<AppState>, request: Request<Body>) -> Response {
+    let Some(verify_state) = state.verify.clone() else {
+        return verify_text_error(StatusCode::INTERNAL_SERVER_ERROR, VERIFY_INTERNAL_BODY);
+    };
+    let now = Instant::now();
+    let headers = request.headers().clone();
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| addr.ip());
+    // 1. 表单解析（先于限速）：Content-Type 非表单 415，畸形/非 UTF-8 400。
+    if !is_form_content_type(&headers) {
+        return verify_text_error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            VERIFY_UNSUPPORTED_MEDIA_BODY,
+        );
+    }
+    let Ok(body) = axum::body::to_bytes(request.into_body(), VERIFY_FORM_BODY_LIMIT).await else {
+        return verify_text_error(StatusCode::BAD_REQUEST, VERIFY_BAD_FORM_BODY);
+    };
+    let Some(fields) = verify::parse_form(&body) else {
+        return verify_text_error(StatusCode::BAD_REQUEST, VERIFY_BAD_FORM_BODY);
+    };
+    let code = form_field(&fields, "code").unwrap_or("");
+    let next = verify::sanitize_next(form_field(&fields, "next").unwrap_or("/"));
+    // 2. 限速：命中则 429 + Retry-After，不归一化、不比较验证码、不记提交值。
+    if let verify::RateCheck::Limited { retry_after } = verify_state.check_rate(peer, now) {
+        tracing::warn!(peer = %peer_log_value(peer), "被限速");
+        let mut response = verify_page_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            VerifyView::Limited { retry_after },
+            &next,
+        );
+        if let Ok(value) = HeaderValue::from_str(&retry_after.to_string()) {
+            response.headers_mut().insert(header::RETRY_AFTER, value);
+        }
+        return response;
+    }
+    // 3. 归一化并常量时间比较；格式非法按失败处理。
+    if !verify_state.verify_code(code) {
+        verify_state.record_failure(peer, now);
+        tracing::warn!(peer = %peer_log_value(peer), "验证失败");
+        return verify_page_response(StatusCode::UNAUTHORIZED, VerifyView::Failed, &next);
+    }
+    // 4. 成功：先取新 token（随机源失败 500 且状态不变），再轮换会话与清计数。
+    let new_token = match verify::generate_session_token() {
+        Ok(token) => token,
+        Err(err) => {
+            tracing::error!(error = %err, "客户端验证会话随机源失败");
+            return verify_text_error(StatusCode::INTERNAL_SERVER_ERROR, VERIFY_INTERNAL_BODY);
+        }
+    };
+    let old_token = cookie_value(&headers, VERIFY_COOKIE);
+    verify_state.complete_success(old_token.as_deref(), peer, &new_token, now);
+    let cookie =
+        format!("{VERIFY_COOKIE}={new_token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=86400");
+    let Ok(cookie_header) = HeaderValue::from_str(&cookie) else {
+        return verify_text_error(StatusCode::INTERNAL_SERVER_ERROR, VERIFY_INTERNAL_BODY);
+    };
+    let Ok(location) = HeaderValue::from_str(&next) else {
+        return verify_text_error(StatusCode::INTERNAL_SERVER_ERROR, VERIFY_INTERNAL_BODY);
+    };
+    let mut response = StatusCode::SEE_OTHER.into_response();
+    let response_headers = response.headers_mut();
+    response_headers.insert(header::LOCATION, location);
+    response_headers.insert(header::SET_COOKIE, cookie_header);
+    response_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn verify_page_response(status: StatusCode, view: VerifyView, next: &str) -> Response {
+    let mut response = (status, Html(render::verify_page(view, next))).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'none'; script-src 'self'"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn see_other_with_location(location: &str) -> Response {
+    let Ok(location) = HeaderValue::from_str(location) else {
+        return verify_text_error(StatusCode::INTERNAL_SERVER_ERROR, VERIFY_INTERNAL_BODY);
+    };
+    let mut response = StatusCode::SEE_OTHER.into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::LOCATION, location);
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// 门禁/验证流的纯文本错误体（§5.4）：固定正文、`no-store` 与 `nosniff`。
+fn verify_text_error(status: StatusCode, body: &'static str) -> Response {
+    let mut response = (status, body).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
+fn is_form_content_type(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|content_type| {
+            content_type.split(';').next().is_some_and(|media_type| {
+                media_type
+                    .trim()
+                    .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+            })
+        })
+}
+
+fn form_field<'a>(fields: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    fields
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+/// 请求 `Cookie` 头中名为 `name` 的值（精确匹配名；缺失/非 UTF-8 视为无）。
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .find_map(|part| {
+            let (key, value) = part.trim().split_once('=')?;
+            (key == name).then(|| value.to_owned())
+        })
+}
+
+fn peer_log_value(peer: Option<std::net::IpAddr>) -> String {
+    peer.map_or_else(|| "-".to_owned(), |ip| ip.to_string())
 }
 
 /// 递归搜索页: `GET /__/search?q=...` (可信 UI, anti-framing 头);
@@ -2008,6 +2280,7 @@ mod tests {
             page_gate: Arc::new(Semaphore::new(2)),
             token: "test-token".to_string(),
             opener: Arc::new(RecordingOpener::new()),
+            verify: None,
         };
 
         // 忙 -> 429 + Retry-After: 1
@@ -2085,6 +2358,7 @@ mod tests {
             page_gate: Arc::new(Semaphore::new(2)),
             token: "test-token".to_string(),
             opener: Arc::new(RecordingOpener::new()),
+            verify: None,
         };
 
         let fragment_query = || {
@@ -2139,6 +2413,7 @@ mod tests {
             dir.path().to_path_buf(),
             TOKEN.to_string(),
             Arc::new(RecordingOpener::new()),
+            None,
         );
 
         let res = app
@@ -2211,6 +2486,7 @@ mod tests {
             dir.path().to_path_buf(),
             TOKEN.to_string(),
             Arc::new(RecordingOpener::new()),
+            None,
         );
 
         // 非法 sort / hidden -> 404 安全 HTML
@@ -2337,6 +2613,7 @@ mod tests {
             dir.path().to_path_buf(),
             TOKEN.to_string(),
             Arc::new(RecordingOpener::new()),
+            None,
         );
 
         fn names(body: &str) -> Vec<String> {
@@ -2407,6 +2684,7 @@ mod tests {
             page_gate: Arc::new(Semaphore::new(2)),
             token: "test-token".to_string(),
             opener: Arc::new(RecordingOpener::new()),
+            verify: None,
         }
     }
 
@@ -2987,6 +3265,7 @@ mod tests {
             dir.path().to_path_buf(),
             TOKEN.to_string(),
             Arc::new(RecordingOpener::new()),
+            None,
         );
 
         // 目录页正向: 各种字面 loopback Host
@@ -3072,6 +3351,7 @@ mod tests {
             dir.path().to_path_buf(),
             TOKEN.to_string(),
             Arc::clone(&opener) as Arc<dyn OpenWith>,
+            None,
         );
 
         let body_ok = format!("path=1.txt&token={TOKEN}");
@@ -3161,6 +3441,7 @@ mod tests {
             dir.path().to_path_buf(),
             TOKEN.to_string(),
             Arc::clone(&opener) as Arc<dyn OpenWith>,
+            None,
         );
 
         let body = format!("path=1.txt&token={TOKEN}");
@@ -3226,6 +3507,7 @@ mod tests {
             dir.path().to_path_buf(),
             TOKEN.to_string(),
             Arc::clone(&opener) as Arc<dyn OpenWith>,
+            None,
         );
 
         let body = format!("path=1.txt&token={TOKEN}");
@@ -3294,6 +3576,7 @@ mod tests {
             dir.path().to_path_buf(),
             TOKEN.to_string(),
             Arc::clone(&opener) as Arc<dyn OpenWith>,
+            None,
         );
 
         let form = format!("path=1.txt&token={TOKEN}");
@@ -3345,6 +3628,7 @@ mod tests {
             dir.path().to_path_buf(),
             TOKEN.to_string(),
             Arc::clone(&opener) as Arc<dyn OpenWith>,
+            None,
         );
 
         // 链 (peer/Host/Origin/token) 全部通过后: 越界 -> 403
@@ -3389,6 +3673,7 @@ mod tests {
             dir.path().to_path_buf(),
             TOKEN.to_string(),
             Arc::clone(&opener) as Arc<dyn OpenWith>,
+            None,
         );
 
         let body = format!("path=1.txt&token={TOKEN}");
@@ -3416,6 +3701,7 @@ mod tests {
             dir.path().to_path_buf(),
             TOKEN.to_string(),
             Arc::new(FailingOpener),
+            None,
         );
         let body = format!("path=1.txt&token={TOKEN}");
         let res = app
@@ -3447,6 +3733,7 @@ mod tests {
             root.clone(),
             TOKEN.to_string(),
             Arc::clone(&opener) as Arc<dyn OpenWith>,
+            None,
         );
 
         for name in &names {

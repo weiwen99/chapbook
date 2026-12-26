@@ -21,6 +21,7 @@ use fontique::{
 pub const FAMILY_MEDIUM: &str = "chapbook-medium";
 pub const FAMILY_SEMIBOLD: &str = "chapbook-semibold";
 pub const FAMILY_BOLD: &str = "chapbook-bold";
+pub const FAMILY_MONO_SEMIBOLD: &str = "chapbook-mono-semibold";
 
 pub fn semibold() -> FontFamily {
     FontFamily::Name(FAMILY_SEMIBOLD.into())
@@ -32,6 +33,10 @@ pub fn regular() -> FontFamily {
 
 pub fn mono() -> FontFamily {
     FontFamily::Monospace
+}
+
+pub fn mono_semibold() -> FontFamily {
+    FontFamily::Name(FAMILY_MONO_SEMIBOLD.into())
 }
 
 struct WeightSpec {
@@ -300,7 +305,24 @@ pub fn install(ctx: &egui::Context) {
     registry
         .definitions
         .families
-        .insert(FontFamily::Monospace, mono_chain);
+        .insert(FontFamily::Monospace, mono_chain.clone());
+
+    // 验证码行使用等宽半粗体：系统等宽字体按 600 字重挑选，缺字时回退常规等宽链。
+    let mut mono_semibold_chain = Vec::new();
+    if let Some(font) = query_best(&mut collection, &mut cache, mono_candidates(), 600.0)
+        && let Some(name) = registry.register("mono-semibold", font)
+    {
+        mono_semibold_chain.push(name);
+    }
+    if mono_semibold_chain.is_empty() {
+        mono_semibold_chain = mono_chain;
+    } else {
+        mono_semibold_chain.extend(mono_chain);
+    }
+    registry.definitions.families.insert(
+        FontFamily::Name(FAMILY_MONO_SEMIBOLD.into()),
+        mono_semibold_chain,
+    );
 
     // 保留 egui 默认可能需要的其他族（如果有），然后交给 egui。
     ctx.set_fonts(definitions);

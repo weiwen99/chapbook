@@ -17,6 +17,7 @@ pub struct Config {
     pub version: u32,
     pub auto_open_browser: bool,
     pub lan: bool,
+    pub verify: bool,
     pub fixed_port: bool,
     pub port: u16,
     pub recent: Vec<RecentEntry>,
@@ -28,6 +29,7 @@ impl Default for Config {
             version: 1,
             auto_open_browser: true,
             lan: false,
+            verify: false,
             fixed_port: false,
             port: DEFAULT_PORT,
             recent: Vec::new(),
@@ -242,6 +244,7 @@ impl Folder {
 pub struct Draft {
     pub auto_open_browser: bool,
     pub lan: bool,
+    pub verify: bool,
     pub fixed_port: bool,
     pub port: String,
 }
@@ -251,6 +254,7 @@ impl Draft {
         Self {
             auto_open_browser: config.auto_open_browser,
             lan: config.lan,
+            verify: config.verify,
             fixed_port: config.fixed_port,
             port: config.port.to_string(),
         }
@@ -283,10 +287,11 @@ pub enum Page {
     Home,
     Running,
     Settings,
-    /// 局域网启动前确认（按文件夹、无密码访问）。
+    /// 局域网启动前确认（按文件夹与本次验证选项显示警告 A/B）。
     LanConfirm {
         target: Folder,
         auto_port: bool,
+        verify: bool,
     },
     /// 固定端口被占用。
     PortError {
@@ -333,6 +338,10 @@ impl Page {
 pub struct Active {
     pub folder: Folder,
     pub lan: bool,
+    pub verify: bool,
+    /// 开启验证的运行服务验证码（8 位连续数字）；`verify == false` 时恒为 `None`。
+    /// 不变式：`verify == true` 蕴含 `code.is_some()`。
+    pub code: Option<String>,
     pub port: u16,
     pub local_url: String,
     pub lan_url: Option<String>,
@@ -358,16 +367,27 @@ impl Active {
     }
 
     pub fn scope_label(&self) -> &'static str {
-        if self.lan {
-            "局域网 · 无密码"
-        } else {
-            "仅限本机"
-        }
+        scope_label(self.lan, self.verify)
     }
 
-    /// “在浏览器中打开”的 URL。
+    /// “在浏览器中打开”的 URL：仅本次开启客户端验证时走本机回环地址；
+    /// 关闭时保持基线（跟随展示地址）。
     pub fn browser_url(&self) -> &str {
-        self.shown_url()
+        if self.verify {
+            &self.local_url
+        } else {
+            self.shown_url()
+        }
+    }
+}
+
+/// 范围标签：四态组合共用（首页读下次启动设置，运行页读本次服务）。
+/// 局域网两种验证状态都返回局域网态标签（颜色由调用方按 `lan` 决定）。
+pub fn scope_label(lan: bool, verify: bool) -> &'static str {
+    match (lan, verify) {
+        (false, _) => "仅限本机",
+        (true, false) => "局域网 · 无密码",
+        (true, true) => "局域网 · 需验证码",
     }
 }
 
@@ -375,6 +395,7 @@ impl Active {
 pub struct StartRequest {
     pub folder: Folder,
     pub lan: bool,
+    pub verify: bool,
     /// `None` 表示自动选择空闲端口。
     pub port: Option<u16>,
 }
@@ -400,6 +421,7 @@ pub enum StartFailure {
 pub struct Attempt {
     pub folder: Folder,
     pub lan: bool,
+    pub verify: bool,
     pub auto_port: bool,
 }
 
@@ -433,17 +455,19 @@ impl Model {
         auto_port: bool,
         lan_confirmed: bool,
     ) -> Vec<Effect> {
+        let verify = self.config.verify;
         if self.config.lan && !lan_confirmed {
             self.page = Page::LanConfirm {
                 target: folder,
                 auto_port,
+                verify,
             };
             return Vec::new();
         }
-        self.launch(folder, self.config.lan, auto_port)
+        self.launch(folder, self.config.lan, auto_port, verify)
     }
 
-    fn launch(&mut self, folder: Folder, lan: bool, auto_port: bool) -> Vec<Effect> {
+    fn launch(&mut self, folder: Folder, lan: bool, auto_port: bool, verify: bool) -> Vec<Effect> {
         let port = if self.config.fixed_port && !auto_port {
             Some(self.config.port)
         } else {
@@ -452,17 +476,28 @@ impl Model {
         self.attempt = Some(Attempt {
             folder: folder.clone(),
             lan,
+            verify,
             auto_port,
         });
-        vec![Effect::StartService(StartRequest { folder, lan, port })]
+        vec![Effect::StartService(StartRequest {
+            folder,
+            lan,
+            verify,
+            port,
+        })]
     }
 
-    /// 允许局域网访问并启动（来自 LanConfirm）。
+    /// 允许局域网访问并启动（来自 LanConfirm；验证选项固定为确认页所示值）。
     pub fn allow_lan(&mut self) -> Vec<Effect> {
-        let Page::LanConfirm { target, auto_port } = self.page.clone() else {
+        let Page::LanConfirm {
+            target,
+            auto_port,
+            verify,
+        } = self.page.clone()
+        else {
             return Vec::new();
         };
-        self.launch(target, true, auto_port)
+        self.launch(target, true, auto_port, verify)
     }
 
     /// 固定端口被占用后，本次临时改用自动端口（不改保存的设置）。
@@ -486,15 +521,29 @@ impl Model {
         self.page = Page::Missing { folder };
     }
 
-    pub fn service_started(&mut self, port: u16, now: i64, lan_ip: Option<&str>) -> Vec<Effect> {
+    pub fn service_started(
+        &mut self,
+        port: u16,
+        now: i64,
+        lan_ip: Option<&str>,
+        verify_code: Option<String>,
+    ) -> Vec<Effect> {
         let Some(attempt) = self.attempt.take() else {
             return Vec::new();
         };
         let local_url = format!("http://127.0.0.1:{port}/");
         let lan_url = lan_ip.map(|ip| format!("http://{ip}:{port}/"));
+        let verify = attempt.verify;
+        let code = if verify { verify_code } else { None };
+        debug_assert!(
+            !verify || code.is_some(),
+            "Active.verify == true requires a verification code"
+        );
         let active = Active {
             folder: attempt.folder.clone(),
             lan: attempt.lan,
+            verify,
+            code,
             port,
             local_url,
             lan_url,
@@ -574,6 +623,7 @@ impl Model {
         let was_running = self.active.is_some();
         self.config.auto_open_browser = self.draft.auto_open_browser;
         self.config.lan = self.draft.lan;
+        self.config.verify = self.draft.verify;
         self.config.fixed_port = self.draft.fixed_port;
         if let Some(port) = self.draft.port_value() {
             self.config.port = port;
@@ -620,6 +670,7 @@ pub enum Intent {
     StopService,
     OpenBrowser,
     CopyAddress,
+    CopyVerifyCode,
 }
 
 pub fn now_unix() -> i64 {
@@ -806,10 +857,11 @@ mod tests {
             vec![Effect::StartService(StartRequest {
                 folder: f.clone(),
                 lan: false,
+                verify: false,
                 port: None,
             })]
         );
-        let fx = model.service_started(51234, 100, None);
+        let fx = model.service_started(51234, 100, None, None);
         assert_eq!(model.page, Page::Running);
         let active = model.active.as_ref().unwrap();
         assert_eq!(active.folder, f);
@@ -833,7 +885,7 @@ mod tests {
         };
         let mut model = Model::new(config);
         model.request_start(folder("/tmp/book"), false, false);
-        let fx = model.service_started(40000, 1, None);
+        let fx = model.service_started(40000, 1, None, None);
         assert_eq!(fx, vec![Effect::SaveConfig]);
     }
 
@@ -851,7 +903,8 @@ mod tests {
             model.page,
             Page::LanConfirm {
                 target: f.clone(),
-                auto_port: false
+                auto_port: false,
+                verify: false
             }
         );
         let fx = model.allow_lan();
@@ -860,10 +913,11 @@ mod tests {
             vec![Effect::StartService(StartRequest {
                 folder: f,
                 lan: true,
+                verify: false,
                 port: None,
             })]
         );
-        let fx = model.service_started(52143, 5, Some("192.168.1.24"));
+        let fx = model.service_started(52143, 5, Some("192.168.1.24"), None);
         let active = model.active.as_ref().unwrap();
         assert_eq!(active.shown_url(), "http://192.168.1.24:52143/");
         assert_eq!(active.address_label(), "局域网地址");
@@ -885,7 +939,7 @@ mod tests {
         };
         let mut model = Model::new(config);
         model.request_start(folder("/tmp/book"), false, true);
-        model.service_started(52143, 5, None);
+        model.service_started(52143, 5, None, None);
         let active = model.active.as_ref().unwrap();
         assert!(active.lan);
         assert_eq!(active.address_label(), "本机地址");
@@ -908,6 +962,7 @@ mod tests {
             vec![Effect::StartService(StartRequest {
                 folder: f.clone(),
                 lan: false,
+                verify: false,
                 port: Some(8080),
             })]
         );
@@ -926,11 +981,12 @@ mod tests {
             vec![Effect::StartService(StartRequest {
                 folder: f,
                 lan: false,
+                verify: false,
                 port: None,
             })]
         );
         // 临时自动端口不修改保存的固定端口设置。
-        model.service_started(40001, 9, None);
+        model.service_started(40001, 9, None, None);
         assert!(model.config.fixed_port);
         assert_eq!(model.config.port, 8080);
     }
@@ -954,6 +1010,7 @@ mod tests {
             vec![Effect::StartService(StartRequest {
                 folder: f.clone(),
                 lan: true,
+                verify: false,
                 port: Some(8080),
             })]
         );
@@ -964,7 +1021,8 @@ mod tests {
             model.page,
             Page::LanConfirm {
                 target: f.clone(),
-                auto_port: true
+                auto_port: true,
+                verify: false
             }
         );
         let fx = model.allow_lan();
@@ -973,6 +1031,7 @@ mod tests {
             vec![Effect::StartService(StartRequest {
                 folder: f,
                 lan: true,
+                verify: false,
                 port: None,
             })]
         );
@@ -1000,7 +1059,7 @@ mod tests {
         let mut model = Model::new(Config::default());
         let f = folder("/tmp/book");
         model.request_start(f, false, false);
-        model.service_started(40000, 1, None);
+        model.service_started(40000, 1, None, None);
         model.open_settings();
         assert_eq!(model.page, Page::Settings);
         model.draft.lan = true;
@@ -1064,13 +1123,13 @@ mod tests {
     fn stop_and_abort_return_home() {
         let mut model = Model::new(Config::default());
         model.request_start(folder("/tmp/book"), false, false);
-        model.service_started(40000, 1, None);
+        model.service_started(40000, 1, None, None);
         assert_eq!(model.stop_service(), vec![Effect::StopService]);
         assert_eq!(model.page, Page::Home);
         assert!(model.active.is_none());
 
         model.request_start(folder("/tmp/book"), false, false);
-        model.service_started(40000, 1, None);
+        model.service_started(40000, 1, None, None);
         assert!(model.abort_service("boom".into()));
         assert_eq!(
             model.page,
@@ -1115,5 +1174,172 @@ mod tests {
         assert_eq!(relative_day_label(ts(2025, 12, 10), now), "2025年12月");
         // 未来时间按“今天”处理。
         assert_eq!(relative_day_label(ts(2026, 12, 24), now), "今天");
+    }
+
+    #[test]
+    fn config_verify_roundtrip_and_missing_field_defaults_false() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let config = Config {
+            verify: true,
+            ..Default::default()
+        };
+        config.save(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"verify\": true"), "{text}");
+        assert!(Config::load(&path).verify);
+        std::fs::write(&path, br#"{"lan":true,"port":9000}"#).unwrap();
+        let loaded = Config::load(&path);
+        assert!(!loaded.verify);
+        assert_eq!(loaded.version, 1);
+    }
+
+    #[test]
+    fn draft_verify_initializes_from_config_and_saves_boolean() {
+        let config = Config {
+            verify: true,
+            ..Default::default()
+        };
+        let mut model = Model::new(config);
+        assert!(model.draft.verify);
+        model.open_settings();
+        let draft = Draft::from_config(&model.config);
+        assert!(draft.verify);
+        model.draft.verify = false;
+        let saved = model.save_settings();
+        assert!(saved.saved);
+        assert!(!model.config.verify);
+        // 运行中保存同样写入偏好，但不改变当前 Active 的旧状态。
+    }
+
+    #[test]
+    fn scope_label_covers_four_states() {
+        assert_eq!(scope_label(false, false), "仅限本机");
+        assert_eq!(scope_label(false, true), "仅限本机");
+        assert_eq!(scope_label(true, false), "局域网 · 无密码");
+        assert_eq!(scope_label(true, true), "局域网 · 需验证码");
+        let active = Active {
+            folder: folder("/tmp/book"),
+            lan: true,
+            verify: true,
+            code: Some("02461357".into()),
+            port: 52143,
+            local_url: "http://127.0.0.1:52143/".into(),
+            lan_url: None,
+        };
+        assert_eq!(active.scope_label(), "局域网 · 需验证码");
+        assert!(active.lan);
+    }
+
+    #[test]
+    fn browser_url_uses_local_url_when_verify_enabled() {
+        let base = Active {
+            folder: folder("/tmp/book"),
+            lan: true,
+            verify: true,
+            code: Some("02461357".into()),
+            port: 52143,
+            local_url: "http://127.0.0.1:52143/".into(),
+            lan_url: Some("http://192.168.1.24:52143/".into()),
+        };
+        assert_eq!(base.browser_url(), "http://127.0.0.1:52143/");
+        assert_eq!(base.shown_url(), "http://192.168.1.24:52143/");
+        let no_verify = Active {
+            verify: false,
+            code: None,
+            ..base.clone()
+        };
+        assert_eq!(no_verify.browser_url(), "http://192.168.1.24:52143/");
+        let local = Active {
+            folder: folder("/tmp/book"),
+            lan: false,
+            verify: true,
+            code: Some("02461357".into()),
+            port: 52143,
+            local_url: "http://127.0.0.1:52143/".into(),
+            lan_url: None,
+        };
+        assert_eq!(local.browser_url(), "http://127.0.0.1:52143/");
+        assert_eq!(local.scope_label(), "仅限本机");
+    }
+
+    #[test]
+    fn request_start_lan_confirm_and_attempt_fix_verify() {
+        let config = Config {
+            lan: true,
+            verify: true,
+            auto_open_browser: false,
+            ..Default::default()
+        };
+        let mut model = Model::new(config);
+        let f = folder("/tmp/book");
+        let fx = model.request_start(f.clone(), false, false);
+        assert!(fx.is_empty());
+        assert_eq!(
+            model.page,
+            Page::LanConfirm {
+                target: f.clone(),
+                auto_port: false,
+                verify: true,
+            }
+        );
+        // 确认期间改设置（模拟草稿保存到 config）不影响已进入的确认页固定值。
+        model.config.verify = false;
+        let fx = model.allow_lan();
+        assert_eq!(
+            fx,
+            vec![Effect::StartService(StartRequest {
+                folder: f,
+                lan: true,
+                verify: true,
+                port: None,
+            })]
+        );
+        assert!(model.attempt.as_ref().unwrap().verify);
+    }
+
+    #[test]
+    fn service_started_fills_verify_and_code() {
+        let config = Config {
+            verify: true,
+            auto_open_browser: false,
+            ..Default::default()
+        };
+        let mut model = Model::new(config);
+        model.request_start(folder("/tmp/book"), false, false);
+        // 启动期间改设置不影响本次 Attempt；Active 仍按本次启动的选项与码。
+        model.config.verify = false;
+        model.service_started(40000, 1, None, Some("02461357".into()));
+        let active = model.active.as_ref().unwrap();
+        assert!(active.verify);
+        assert_eq!(active.code.as_deref(), Some("02461357"));
+
+        let mut plain = Model::new(Config::default());
+        plain.request_start(folder("/tmp/book"), false, false);
+        plain.service_started(40000, 1, None, Some("02461357".into()));
+        let active = plain.active.as_ref().unwrap();
+        assert!(!active.verify);
+        assert_eq!(active.code, None);
+    }
+
+    #[test]
+    fn saving_settings_while_running_keeps_active_verify_and_code() {
+        let config = Config {
+            verify: true,
+            auto_open_browser: false,
+            ..Default::default()
+        };
+        let mut model = Model::new(config);
+        model.request_start(folder("/tmp/book"), false, false);
+        model.service_started(40000, 1, None, Some("02461357".into()));
+        model.open_settings();
+        model.draft.verify = false;
+        let saved = model.save_settings();
+        assert!(saved.saved);
+        assert!(!model.config.verify);
+        let active = model.active.as_ref().unwrap();
+        assert!(active.verify);
+        assert_eq!(active.code.as_deref(), Some("02461357"));
+        assert_eq!(active.scope_label(), "仅限本机");
     }
 }

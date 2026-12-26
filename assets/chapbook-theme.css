@@ -1062,3 +1062,109 @@ body.cb-browser-page .desk-overlay { scrollbar-width: none; }
   .cb-scroll, .cb-preview-content, .desk-content { overflow: visible; height: auto; }
   .cb-main { max-width: none !important; }
 }
+
+/* 客户端验证页（独立最小页面，作用域限定 .cb-verify；样式仅使用既有 --cb-ui-* 变量）。 */
+.cb-verify {
+  --cb-sheet-mark: url("/__/static/brand/mark.svg");
+}
+@media (prefers-color-scheme: dark) {
+  .cb-verify {
+    --cb-sheet-mark: url("/__/static/brand/mark-dark.svg");
+  }
+}
+body.cb-verify, .cb-verify *, .cb-verify *::before, .cb-verify *::after { box-sizing: border-box; }
+body.cb-verify {
+  margin: 0; padding: 40px 24px; min-height: 100vh; min-height: 100svh;
+  background: var(--cb-ui-rail); color: var(--cb-ui-ink);
+  font: 14px/1.5 var(--cb-ui-font); font-variant-numeric: tabular-nums;
+  display: flex; flex-direction: column;
+}
+.cb-verify main {
+  width: min(100%, 460px); margin: auto; position: relative;
+  background: var(--cb-ui-surface); padding: 32px 40px 36px;
+  border: 1px solid var(--cb-ui-line); border-radius: 12px;
+}
+.cb-verify main::after {
+  content: ""; position: absolute; right: 40px; top: -1px;
+  width: 20px; height: 46px; background: var(--cb-ui-green);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 83%, 0 100%);
+}
+.cb-verify .cb-brand {
+  display: flex; gap: 9px; align-items: center; font: bold 23px/1.2 Georgia, serif;
+  letter-spacing: -.7px; margin: 0; padding: 0 36px 20px 0;
+  color: var(--cb-ui-ink); border-bottom: 1px solid var(--cb-ui-line);
+}
+.cb-verify .cb-brand-mark {
+  width: 26px; height: 26px;
+  background: center / contain no-repeat var(--cb-sheet-mark);
+}
+.cb-verify h1 { font: 700 30px/1.35 var(--cb-ui-serif); margin: 28px 0 8px; }
+.cb-verify p { margin: 0; color: var(--cb-ui-sub); text-wrap: pretty; }
+.cb-verify #intro { font-size: 16px; line-height: 1.6; }
+.cb-verify form { margin: 28px 0 0; }
+.cb-verify .legend {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 4px 12px; margin-bottom: 8px;
+}
+.cb-verify label { font-size: 15px; font-weight: 600; }
+.cb-verify #format { font-size: 13px; }
+.cb-verify input[type=text], .cb-verify button {
+  width: 100%; display: block; min-width: 0; border-radius: 8px; appearance: none;
+  font: inherit; color: inherit; font-size: 16px;
+}
+.cb-verify input[type=text] {
+  min-height: 52px; padding: 8px 15px; border: 1px solid var(--cb-ui-sub);
+  background: var(--cb-ui-surface); font: 500 22px/1.5 ui-monospace, monospace;
+  letter-spacing: .1em; caret-color: var(--cb-ui-green);
+}
+.cb-verify input::placeholder {
+  opacity: 1; color: var(--cb-ui-sub); font: 16px var(--cb-ui-font); letter-spacing: normal;
+}
+.cb-verify input[aria-invalid=true] { border-color: var(--cb-ui-gold); }
+.cb-verify #notice {
+  margin-top: 12px; padding: 10px 12px; color: var(--cb-ui-gold); background: var(--cb-ui-hi);
+  border-radius: 6px; font-weight: 500;
+}
+.cb-verify button {
+  cursor: pointer; min-height: 48px; margin-top: 20px; border: 1px solid transparent;
+  padding: 10px 12px; font-weight: 600; color: var(--cb-ui-surface); background: var(--cb-ui-green);
+}
+@media (hover: hover) {
+  .cb-verify button:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+.cb-verify button:active { box-shadow: inset 0 0 0 2px var(--cb-ui-ink); }
+.cb-verify :is(input, button):focus-visible { outline: 2px solid var(--cb-ui-focus); outline-offset: 3px; }
+.cb-verify #source { font-size: 13px; line-height: 1.6; text-align: center; margin-top: 18px; }
+@media (max-width: 760px) {
+  .cb-verify .cb-brand { font-size: 20px; gap: 6px; }
+  .cb-verify .cb-brand-mark { width: 21px; height: 21px; }
+}
+@media (max-width: 520px) {
+  body.cb-verify { background: var(--cb-ui-surface); padding: 0 24px 32px; }
+  .cb-verify main { border: none; border-radius: 0; padding: 30px 0 0; margin: 0 auto; }
+  .cb-verify main::after { right: 0; height: 42px; width: 18px; top: 0; }
+  .cb-verify h1 { font-size: 28px; margin-top: 40px; }
+}
+@media (max-width: 370px) {
+  body.cb-verify { padding-inline: 20px; }
+  .cb-verify .cb-brand-mark { display: none; }
+  .cb-verify .cb-brand { font-size: 17px; }
+}
+@media (max-height: 520px) {
+  body.cb-verify { padding-block: 0 16px; }
+  .cb-verify main { padding-block: 16px; margin-block: 0; }
+  .cb-verify main::after { height: 28px; }
+  .cb-verify .cb-brand { padding-bottom: 12px; }
+  .cb-verify h1 { margin-top: 14px; }
+  .cb-verify form { margin-top: 14px; }
+  .cb-verify button, .cb-verify #source { margin-top: 12px; }
+}
+@media (forced-colors: active) {
+  .cb-verify button { border-color: ButtonText; }
+  .cb-verify #notice { border: 1px solid CanvasText; }
+  .cb-verify :is(input, button):focus-visible { outline-color: Highlight; }
+  .cb-verify main::after { display: none; }
+}
+@media print {
+  .cb-verify .cb-brand-mark, .cb-verify main::after, .cb-verify form { display: none; }
+}
