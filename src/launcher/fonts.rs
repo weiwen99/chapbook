@@ -453,7 +453,9 @@ fn collect_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>, budget: usize
             break;
         }
         let path = entry.path();
-        let Ok(meta) = entry.metadata() else {
+        // 跟随符号链接读取目标元数据：NixOS 的字体目录由指向 /nix/store 的
+        // 符号链接组成，DirEntry::metadata 不跟随链接会把全部系统字体跳过。
+        let Ok(meta) = std::fs::metadata(&path) else {
             continue;
         };
         if meta.is_dir() {
@@ -545,5 +547,33 @@ fn font_file_priority(path: &Path) -> u8 {
         3
     } else {
         4
+    }
+}
+
+#[cfg(all(test, not(any(target_os = "macos", target_os = "windows"))))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collect_files_follows_symlinked_entries() {
+        let root = std::env::temp_dir().join(format!("chapbook-fonts-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let real_dir = root.join("real");
+        let scan_dir = root.join("scan");
+        std::fs::create_dir_all(&real_dir).unwrap();
+        std::fs::create_dir_all(&scan_dir).unwrap();
+        let real_font = real_dir.join("NotoSansCJK-Regular.ttc");
+        std::fs::write(&real_font, b"fake-font-data").unwrap();
+        // 文件符号链接（NixOS /run/current-system/sw/share/X11/fonts 的形态）。
+        std::os::unix::fs::symlink(&real_font, scan_dir.join("NotoSansCJK-Regular.ttc")).unwrap();
+        // 目录符号链接同样跟随，且与上面的文件符号链接按 canonicalize 去重。
+        std::os::unix::fs::symlink(&real_dir, scan_dir.join("linked")).unwrap();
+
+        let mut out = Vec::new();
+        collect_files(&scan_dir, 0, &mut out, MAX_FONT_CANDIDATES);
+
+        let canonical = std::fs::canonicalize(&real_font).unwrap();
+        assert_eq!(out, vec![canonical]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
