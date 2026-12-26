@@ -454,8 +454,6 @@ async fn verify_submit(State(state): State<AppState>, request: Request<Body>) ->
             return verify_text_error(StatusCode::INTERNAL_SERVER_ERROR, VERIFY_INTERNAL_BODY);
         }
     };
-    let old_token = cookie_value(&headers, VERIFY_COOKIE);
-    verify_state.complete_success(old_token.as_deref(), peer, &new_token, now);
     let cookie =
         format!("{VERIFY_COOKIE}={new_token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=86400");
     let Ok(cookie_header) = HeaderValue::from_str(&cookie) else {
@@ -464,6 +462,8 @@ async fn verify_submit(State(state): State<AppState>, request: Request<Body>) ->
     let Ok(location) = HeaderValue::from_str(&next) else {
         return verify_text_error(StatusCode::INTERNAL_SERVER_ERROR, VERIFY_INTERNAL_BODY);
     };
+    let old_token = cookie_value(&headers, VERIFY_COOKIE);
+    verify_state.complete_success(old_token.as_deref(), peer, &new_token, now);
     let mut response = StatusCode::SEE_OTHER.into_response();
     let response_headers = response.headers_mut();
     response_headers.insert(header::LOCATION, location);
@@ -499,7 +499,7 @@ fn see_other_with_location(location: &str) -> Response {
     response
 }
 
-/// 门禁/验证流的纯文本错误体（§5.4）：固定正文、`no-store` 与 `nosniff`。
+/// 门禁/验证流的纯文本错误体（AGENTS.md 行为契约 17）：固定正文、`no-store` 与 `nosniff`。
 fn verify_text_error(status: StatusCode, body: &'static str) -> Response {
     let mut response = (status, body).into_response();
     let headers = response.headers_mut();

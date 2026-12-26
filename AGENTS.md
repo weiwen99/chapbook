@@ -253,7 +253,7 @@ scripts/
     FB2/SVG XML 在 DOM 前拒绝内部 DTD subset，并限制 `<`/`=` 字面计数；外部实体 resolver 关闭。
     不解包到磁盘、不缓存、不新增前端解析器；完整页无 JS 可读，fragment 复用现有面板/书桌。
     限额、降级与不支持范围以 [.scratch/book-previews/spec.md](.scratch/book-previews/spec.md) 为准。
-17. 可选客户端验证（默认关闭；CLI `--verify`、启动器 `verify` 布尔；开启时进程启动生成一次性 8 位数字验证码，
+17. 可选客户端验证（默认关闭；CLI `--verify`、启动器 `verify` 布尔；开启时服务每次启动生成一次性 8 位数字验证码，
     状态全在 `src/verify.rs` 内存，不写盘，不新增依赖或静态资源）：
     - 门禁是包住全部路由（含不存在路径）的中间件，仅开启时安装：回环 peer（`ConnectInfo<SocketAddr>` 的
       `ip().is_loopback()`）免验证；缺失 `ConnectInfo` 视同非回环；请求 `Cookie` 的 `cb_verify` 值命中服务端

@@ -223,6 +223,16 @@ async fn enabled_loopback_passes_without_verification() {
     assert!(listing.contains("1.txt"), "{listing}");
     assert!(listing.contains("deep"), "{listing}");
 
+    // 开启验证不改变回环页面带本机打开入口的既有行为（回环 peer + 字面回环 Host）。
+    let res = get_with(&app, "/", Some(loopback()), &[("host", "127.0.0.1:51000")]).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let listing = body_string(res).await;
+    assert!(
+        listing.contains(r#"name="cb-native-open-token""#),
+        "{listing}"
+    );
+    assert!(listing.contains(r#"data-cb-action="native""#), "{listing}");
+
     let res = get(&app, "/deep/a.txt?x=1", Some(loopback())).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(body_string(res).await, "deep text");
@@ -282,6 +292,16 @@ async fn non_loopback_get_family_redirects_to_verify_and_allowed_paths_pass() {
         header_value(&res, header::LOCATION),
         Some("/__/verify?next=/")
     );
+
+    // 未验证的 HEAD 同样被门禁 303 挡在验证页，不泄露目标。
+    let res = req(&app, Method::HEAD, "/deep/a.txt?x=1", peer, &[], b"").await;
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        header_value(&res, header::LOCATION),
+        Some("/__/verify?next=/deep/a.txt%3Fx%3D1")
+    );
+    assert_eq!(header_value(&res, header::CACHE_CONTROL), Some("no-store"));
+    assert!(body_bytes(res).await.is_empty());
 
     // 放行集：验证页、静态资源（含 HEAD）。
     let res = get(&app, "/__/verify", peer).await;
@@ -440,6 +460,19 @@ async fn submit_success_sets_cookie_rotates_session_and_redirects() {
     let res = get_with(&app, "/deep/a.txt?x=1&y=2", peer, &[("cookie", &cookie)]).await;
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(body_string(res).await, "deep text");
+    // 已验证的非回环客户端即使伪造回环 Host，也不嵌入本机打开 token/入口。
+    let res = get_with(
+        &app,
+        "/",
+        peer,
+        &[("cookie", &cookie), ("host", "127.0.0.1:51000")],
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let listing = body_string(res).await;
+    assert!(listing.contains("1.txt"), "{listing}");
+    assert!(!listing.contains("cb-native-open-token"), "{listing}");
+    assert!(!listing.contains(r#"data-cb-action="native""#), "{listing}");
     // 有效会话访问验证页直接 303 到清洗后的 next。
     let res = get_with(
         &app,
@@ -568,7 +601,22 @@ async fn submit_failure_401_and_rate_limit_429_sequence() {
     )));
     assert!(page.contains(r#"<input type="hidden" name="next" value="/deep/a.txt?x=1">"#));
 
-    // §5.2 顺序：限速期间，非表单 Content-Type 仍先进 415、畸形表单仍先进 400。
+    // 429 页的隐藏 next 同样经过清洗：非法 next 回落 `/`，且不延长窗口。
+    let body = verify_form(&code, Some("//evil"));
+    let res = post_form(&app, peer, Some(FORM_TYPE), &body).await;
+    assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
+    let retry_again = header_value(&res, header::RETRY_AFTER)
+        .expect("Retry-After")
+        .parse::<u64>()
+        .expect("integer seconds");
+    assert!(retry_again <= retry, "retry {retry_again} > {retry}");
+    let page = body_string(res).await;
+    assert!(
+        page.contains(r#"<input type="hidden" name="next" value="/">"#),
+        "{page}"
+    );
+
+    // 顺序：限速期间，非表单 Content-Type 仍先进 415、畸形表单仍先进 400。
     let res = post_form(&app, peer, Some("text/plain"), &body).await;
     assert_eq!(res.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(body_string(res).await, "仅接受表单提交。\n");
@@ -626,7 +674,7 @@ async fn submit_form_errors_415_400_are_fixed_text_and_not_counted() {
         assert_verify_text_error(&res, status);
         assert_eq!(body_string(res).await, text, "{content_type:?}");
     }
-    // 上述 6 次都没有计入失败：正确码仍直接成功。
+    // 上述 5 次都没有计入失败：正确码仍直接成功。
     let res = post_form(&app, peer, Some(FORM_TYPE), &valid).await;
     assert_eq!(res.status(), StatusCode::SEE_OTHER);
 }
@@ -700,7 +748,7 @@ async fn loopback_can_submit_and_receive_session_without_gate() {
     assert_eq!(header_value(&res, header::LOCATION), Some("/deep/a.txt"));
     let token = cookie_token(&res).expect("token");
     let cookie = format!("cb_verify={token}");
-    // 回环始终放行；带有效 cookie 访问验证页时按 §5.1 303 到 next。
+    // 回环始终放行；带有效 cookie 访问验证页时 303 到 next。
     let res = get_with(
         &app,
         "/__/verify?next=%2F",

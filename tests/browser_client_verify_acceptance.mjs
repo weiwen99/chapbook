@@ -781,7 +781,7 @@ await runScenario('restart invalidates old cookie and rotates code', async () =>
  * 4. 截图：1440×900 / 390×844 × 亮/暗 × 初始/401/429（重拍核对样张）
  * ===================================================================== */
 const shotRecords = [];
-for (const [width, height, label] of [[1440, 900, '1440'], [390, 844, '390']]) {
+for (const [width, height, label, expectedInput] of [[1440, 900, '1440', 378], [390, 844, '390', 342]]) {
   for (const scheme of ['light', 'dark']) {
     await runScenario(`screenshots ${label} ${scheme} initial/error/limited`, async () => {
       await restartServer();
@@ -797,7 +797,6 @@ for (const [width, height, label] of [[1440, 900, '1440'], [390, 844, '390']]) {
         features: [{ name: 'prefers-color-scheme', value: scheme }],
       });
       await page.goto(LAN_BASE + '/deep/a.txt?x=1&y=2');
-      const expectedInput = width >= 520 ? 378 : 342;
       const metrics = () =>
         page.evaluate(`(() => {
           const input = document.querySelector('#code');
